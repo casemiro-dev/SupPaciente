@@ -92,12 +92,21 @@ const HEARTBEAT_INTERVALO  = 25_000;
 const HEARTBEAT_EXPIRACAO  = 75_000;
 const CHAVE_NOTIF_LIDAS    = "teleflow_notif_dismissed";
 const CHAVE_AVISOS_MONITOR_LIDOS = "teleflow_avisos_mon_lidos";
+const CHAVE_MURAL_VISUALIZACAO = "teleflow_mural_view";
 const CASOS_LIMITE         = 300; // máximo de casos baixados (mais recentes)
+const COLUNAS_MURAL_PADRAO = [
+  { id: "problemas_ativos", nome: "Problemas ativos", ordem: 0 },
+  { id: "problemas_finalizados", nome: "Problemas finalizados", ordem: 1 },
+  { id: "informativos_internos", nome: "Informativos internos", ordem: 2 },
+  { id: "informacao_financeiro", nome: "Informação / Financeiro", ordem: 3 },
+  { id: "retencao", nome: "Retenção", ordem: 4 },
+  { id: "ocorrencias_semanais", nome: "Ocorrências semanais", ordem: 5 },
+];
 
 // --------------------------------------------------------------------------
 // ESTADO
 // --------------------------------------------------------------------------
-const localDB = { casos: {}, alertas_pa: [], monitores_online: [], notificacoes: [], avisos_rh: [], avisos_monitor: [], operadores_online: [], roteiros_rapidos: [] };
+const localDB = { casos: {}, alertas_pa: [], monitores_online: [], notificacoes: [], avisos_rh: [], avisos_monitor: [], mural_colunas: [], operadores_online: [], roteiros_rapidos: [] };
 const controleTamanhoAntigo = { alertas: 0, notif: 0 };
 let arquivoAberto = false;
 let idCasoModalAberto = null;
@@ -109,6 +118,7 @@ let avisoRHModalAtualId = null;
 let avisoMonitorModalAtualId = null;
 let avisoMonitorEditandoId = null;
 let operadorSelecionadoRHPa = null; // PA escolhida via clique no card (não digitação)
+let muralColunasCarregado = false;
 
 // Proteção: só permite escrita após o primeiro snapshot de cada coleção crítica.
 let firebaseCarregado = false;
@@ -260,6 +270,13 @@ window.inicializarSincronismoFirebase = function () {
         try { filaPosCarga.shift()(); } catch (e) { console.error(e); }
       }
     }
+    agendarRender();
+  });
+  window.fbOnValue(window.fbRef(window.fbDB, "teleflow_sandbox/mural_colunas"), (snap) => {
+    const v = snap.val();
+    localDB.mural_colunas = v ? Object.entries(v).map(([key, val]) => ({ ...val, id: val.id || key })) : [];
+    localDB.mural_colunas.sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0));
+    muralColunasCarregado = true;
     agendarRender();
   });
 
@@ -490,13 +507,27 @@ window.cancelarAvisoRHMock = function (id) {
 };
 
 window.abrirModalEnviarAvisoMonitor = function () {
-  window.renderizarHistoricoAvisosMonitor();
-  document.getElementById("modal-enviar-aviso-monitor")?.classList.add("open");
+  window.atualizarSelectsCategoriaMural();
+  window.irPara("tela-mural-monitor");
+  window.renderizarQuadroMonitor();
 };
 
 window.fecharModalEnviarAvisoMonitor = function () {
+  window.fecharFormularioAvisoMonitor();
+  window.irPara("tela-monitor");
+};
+
+window.fecharFormularioAvisoMonitor = function () {
   document.getElementById("modal-enviar-aviso-monitor")?.classList.remove("open");
   window.cancelarEdicaoAvisoMonitor();
+};
+
+window.abrirFormularioAvisoMonitor = function (categoriaId) {
+  window.cancelarEdicaoAvisoMonitor();
+  window.atualizarSelectsCategoriaMural();
+  const categoria = document.getElementById("monitor-aviso-categoria");
+  if (categoriaId && categoria) categoria.value = categoriaId;
+  document.getElementById("modal-enviar-aviso-monitor")?.classList.add("open");
 };
 
 window.renderizarHistoricoAvisosMonitor = function () {
@@ -512,6 +543,7 @@ window.renderizarHistoricoAvisosMonitor = function () {
     <div class="notif-history-item">
       <div>
         <strong>${escapeHtml(a.titulo || "Comunicado")}</strong>
+        <span class="mural-history-category">${escapeHtml(obterCategoriasMural().find(c => c.id === categoriaMural(a))?.nome || "Informativos internos")}</span>
         <div style="white-space:pre-wrap; color:var(--text-muted); font-size:0.82rem; margin-top:4px;">${nl2br(a.mensagem || "")}</div>
         <div class="nh-time">
           Enviado por ${escapeHtml(a.criadoPor || "Monitoria")} · ${new Date(a.timestamp).toLocaleString("pt-BR")}
@@ -536,6 +568,8 @@ window.cancelarEdicaoAvisoMonitor = function () {
   const botaoCancelar = document.getElementById("btn-cancelar-edicao-aviso-mon");
   if (titulo) titulo.value = "";
   if (mensagem) mensagem.value = "";
+  const categoria = document.getElementById("monitor-aviso-categoria");
+  if (categoria) categoria.value = obterCategoriasMural()[0]?.id || "";
   if (idEdicao) idEdicao.value = "";
   if (botaoEnviar) botaoEnviar.innerHTML = '<i class="fa-solid fa-paper-plane"></i> Transmitir para todos';
   if (botaoCancelar) botaoCancelar.style.display = "none";
@@ -548,9 +582,12 @@ window.editarAvisoMonitorMock = function (id) {
   avisoMonitorEditandoId = id;
   document.getElementById("monitor-aviso-titulo").value = aviso.titulo || "";
   document.getElementById("monitor-aviso-mensagem").value = aviso.mensagem || "";
+  window.atualizarSelectsCategoriaMural();
+  document.getElementById("monitor-aviso-categoria").value = categoriaMural(aviso);
   document.getElementById("monitor-aviso-id-edicao").value = id;
   document.getElementById("btn-enviar-aviso-monitor").innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Salvar alterações';
   document.getElementById("btn-cancelar-edicao-aviso-mon").style.display = "inline-flex";
+  document.getElementById("modal-enviar-aviso-monitor")?.classList.add("open");
 };
 
 window.excluirAvisoMonitorMock = function (id) {
@@ -562,12 +599,14 @@ window.excluirAvisoMonitorMock = function (id) {
   }
   window.lancarToast("Comunicado removido.", "info");
   window.renderizarHistoricoAvisosMonitor();
+  window.renderizarQuadroMonitor();
 };
 
 window.enviarAvisoMonitorMock = function () {
   if (!monitorSessao) return;
   const titulo = document.getElementById("monitor-aviso-titulo")?.value.trim();
   const mensagem = document.getElementById("monitor-aviso-mensagem")?.value.trim();
+  const categoria = document.getElementById("monitor-aviso-categoria")?.value || obterCategoriasMural()[0]?.id;
   const idEdicao = document.getElementById("monitor-aviso-id-edicao")?.value || avisoMonitorEditandoId;
   if (!titulo || !mensagem) {
     window.lancarToast("Preencha o título e a mensagem do comunicado.", "danger");
@@ -581,7 +620,7 @@ window.enviarAvisoMonitorMock = function () {
       window.cancelarEdicaoAvisoMonitor();
       return;
     }
-    const avisoAtualizado = { ...aviso, titulo, mensagem };
+    const avisoAtualizado = { ...aviso, titulo, mensagem, categoria };
     Object.assign(aviso, avisoAtualizado);
     window.salvarItem("avisos_monitor", avisoAtualizado);
     window.lancarToast("Comunicado atualizado com sucesso.", "success");
@@ -590,6 +629,7 @@ window.enviarAvisoMonitorMock = function () {
       id: "aviso_mon_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
       titulo,
       mensagem,
+      categoria,
       criadoPor: monitorSessao.nome,
       timestamp: Date.now(),
     };
@@ -598,7 +638,8 @@ window.enviarAvisoMonitorMock = function () {
     window.lancarToast("Aviso transmitido aos operadores.", "success");
   }
   window.cancelarEdicaoAvisoMonitor();
-  window.renderizarHistoricoAvisosMonitor();
+  window.fecharFormularioAvisoMonitor();
+  window.renderizarQuadroMonitor();
 };
 
 window.verificarAvisosMonitorPendentes = function () {
@@ -1194,12 +1235,15 @@ window.dispensarComunicado = function (id) {
   if (!lidas.includes(id)) lidas.push(id);
   localStorage.setItem(CHAVE_NOTIF_LIDAS, JSON.stringify(lidas));
   window.renderizarSino();
-  window.renderizarModalNotificacoes();
+  window.renderizarMural();
 };
 
 window.dispensarAvisoMonitor = function (id) {
-  window.confirmarAvisoMonitor(id);
-  window.fecharModalNotificacoes();
+  const lidos = JSON.parse(localStorage.getItem(CHAVE_AVISOS_MONITOR_LIDOS) || "[]");
+  if (!lidos.includes(id)) lidos.push(id);
+  localStorage.setItem(CHAVE_AVISOS_MONITOR_LIDOS, JSON.stringify(lidos));
+  window.renderizarSino();
+  window.renderizarMural();
 };
 
 // --------------------------------------------------------------------------
@@ -1211,14 +1255,14 @@ function notificacoesAtivasParaOperador() {
   const lidas = JSON.parse(localStorage.getItem(CHAVE_NOTIF_LIDAS) || "[]");
   const lidasMonitor = JSON.parse(localStorage.getItem(CHAVE_AVISOS_MONITOR_LIDOS) || "[]");
   const notificacoes = [...localDB.notificacoes]
-    .filter(n => !lidas.includes(n.id))
-    .map(n => ({ ...n, lido: false }));
+    .map(n => ({ ...n, lido: lidas.includes(n.id) }));
   const avisosMonitor = localDB.avisos_monitor.map(a => ({
     ...a,
     id: "monitor_" + a.id,
     origemId: a.id,
     titulo: `Monitoria: ${a.titulo || "Comunicado"}`,
     tipo: "info",
+    categoria: a.categoria || "informativos_internos",
     lido: lidasMonitor.includes(a.id),
     monitoria: true,
   }));
@@ -1241,58 +1285,341 @@ window.renderizarSino = function () {
 
 window.abrirModalNotificacoes = function () {
   notifExpandidaId = null;
-  window.renderizarModalNotificacoes();
-  document.getElementById("modal-notif-operador")?.classList.add("open");
+  window.irPara("tela-mural");
+  window.renderizarMural();
 };
 
 window.fecharModalNotificacoes = function () {
-  document.getElementById("modal-notif-operador")?.classList.remove("open");
   notifExpandidaId = null;
+  window.irPara("tela-operador");
 };
 
 window.expandirNotificacao = function (id) {
   notifExpandidaId = notifExpandidaId === id ? null : id;
-  window.renderizarModalNotificacoes();
+  window.renderizarMural();
 };
 
-window.renderizarModalNotificacoes = function () {
-  const cont = document.getElementById("notif-modal-lista");
-  if (!cont) return;
+window.definirVisualizacaoMural = function (visualizacao) {
+  if (visualizacao !== "lista" && visualizacao !== "quadro") return;
+  localStorage.setItem(CHAVE_MURAL_VISUALIZACAO, visualizacao);
+  window.renderizarMural();
+};
+
+function categoriaMural(n) {
+  const categorias = obterCategoriasMural();
+  if (categorias.some(c => c.id === n.categoria)) return n.categoria;
+  return categorias.find(c => c.id === "informativos_internos")?.id || categorias[0]?.id || "";
+}
+
+function obterCategoriasMural() {
+  const colunas = localDB.mural_colunas.length ? [...localDB.mural_colunas] : [...COLUNAS_MURAL_PADRAO];
+  return colunas.sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0));
+}
+
+function persistirColunasMural(colunas) {
+  if (!_podeEscrever()) {
+    window.lancarToast("Aguarde a conexão com o mural antes de alterar as colunas.", "warning");
+    return false;
+  }
+  const idsAntigos = localDB.mural_colunas.map(c => c.id);
+  colunas.forEach((coluna, ordem) => window.salvarItem("mural_colunas", { ...coluna, ordem }));
+  idsAntigos.filter(id => !colunas.some(c => c.id === id)).forEach(id => window.removerItem("mural_colunas", id));
+  localDB.mural_colunas = colunas.map((coluna, ordem) => ({ ...coluna, ordem }));
+  window.renderizarMural();
+  window.renderizarGestaoColunasMural();
+  window.atualizarSelectsCategoriaMural();
+  return true;
+}
+
+let colunaMuralEditandoId = null;
+let colunaMenuAbertoId = null;
+window.salvarColunaMural = function () {
+  if (!monitorSessao) return;
+  if (!muralColunasCarregado) { window.lancarToast("Aguarde o carregamento das colunas do mural.", "warning"); return; }
+  const input = document.getElementById("mural-coluna-nome");
+  const nome = input?.value.trim();
+  if (!nome) { window.lancarToast("Informe o nome da coluna.", "warning"); return; }
+  const atuais = obterCategoriasMural();
+  if (atuais.some(c => c.nome.toLocaleLowerCase("pt-BR") === nome.toLocaleLowerCase("pt-BR") && c.id !== colunaMuralEditandoId)) {
+    window.lancarToast("Já existe uma coluna com esse nome.", "warning"); return;
+  }
+  const estavaEditando = Boolean(colunaMuralEditandoId);
+  let atualizadas;
+  if (colunaMuralEditandoId) {
+    atualizadas = atuais.map(c => c.id === colunaMuralEditandoId ? { ...c, nome } : c);
+  } else {
+    const id = `coluna_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    atualizadas = [...atuais, { id, nome, ordem: atuais.length }];
+  }
+  if (!persistirColunasMural(atualizadas)) return;
+  window.cancelarEdicaoColunaMural();
+  window.lancarToast(estavaEditando ? "Coluna atualizada." : "Coluna criada.", "success");
+};
+
+window.editarColunaMural = function (id) {
+  if (!monitorSessao || !muralColunasCarregado) return;
+  const coluna = obterCategoriasMural().find(c => c.id === id);
+  if (!coluna) return;
+  window.abrirFormularioNovaColunaMural();
+  colunaMuralEditandoId = id;
+  document.getElementById("mural-coluna-nome").value = coluna.nome;
+  document.getElementById("mural-coluna-salvar").innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Salvar lista';
+  document.getElementById("mural-coluna-cancelar").hidden = false;
+  document.getElementById("mural-coluna-nome").focus();
+  colunaMenuAbertoId = null;
+  window.renderizarQuadroMonitor();
+};
+
+window.abrirFormularioNovaColunaMural = function () {
+  const form = document.getElementById("mural-nova-coluna-form");
+  if (!form) return;
+  if (form.hidden) {
+    window.cancelarEdicaoColunaMural();
+    form.hidden = false;
+  }
+  document.getElementById("mural-coluna-nome")?.focus();
+};
+
+window.cancelarEdicaoColunaMural = function () {
+  colunaMuralEditandoId = null;
+  const input = document.getElementById("mural-coluna-nome");
+  if (input) input.value = "";
+  const botao = document.getElementById("mural-coluna-salvar");
+  if (botao) botao.innerHTML = '<i class="fa-solid fa-plus"></i> Criar lista';
+  const cancelar = document.getElementById("mural-coluna-cancelar");
+  if (cancelar) cancelar.hidden = true;
+  const form = document.getElementById("mural-nova-coluna-form");
+  if (form) form.hidden = true;
+};
+
+window.excluirColunaMural = function (id) {
+  if (!monitorSessao || !muralColunasCarregado) return;
+  if (!_podeEscrever()) { window.lancarToast("Aguarde a conexão com o mural antes de excluir colunas.", "warning"); return; }
+  const atuais = obterCategoriasMural();
+  if (atuais.length <= 1) { window.lancarToast("O mural precisa manter ao menos uma coluna.", "warning"); return; }
+  const coluna = atuais.find(c => c.id === id);
+  if (!coluna || !confirm(`Excluir a coluna “${coluna.nome}”? Os avisos nela serão movidos para outra coluna.`)) return;
+  const restantes = atuais.filter(c => c.id !== id);
+  const destino = restantes.find(c => c.id === "informativos_internos") || restantes[0];
+  localDB.notificacoes.filter(n => n.categoria === id).forEach(n => {
+    n.categoria = destino.id;
+    window.salvarItem("notificacoes", n);
+  });
+  localDB.avisos_monitor.filter(n => n.categoria === id).forEach(n => {
+    n.categoria = destino.id;
+    window.salvarItem("avisos_monitor", n);
+  });
+  if (!persistirColunasMural(restantes)) return;
+  if (colunaMuralEditandoId === id) window.cancelarEdicaoColunaMural();
+  colunaMenuAbertoId = null;
+  window.lancarToast(`Coluna excluída. Os avisos foram movidos para “${destino.nome}”.`, "success");
+};
+
+window.moverColunaMural = function (id, direcao) {
+  if (!monitorSessao || !muralColunasCarregado) return;
+  const atuais = obterCategoriasMural();
+  const indice = atuais.findIndex(c => c.id === id);
+  const destino = indice + direcao;
+  if (indice < 0 || destino < 0 || destino >= atuais.length) return;
+  [atuais[indice], atuais[destino]] = [atuais[destino], atuais[indice]];
+  persistirColunasMural(atuais);
+};
+
+window.reordenarColunaMural = function (idOrigem, idDestino) {
+  if (!monitorSessao || !muralColunasCarregado || idOrigem === idDestino) return;
+  const atuais = obterCategoriasMural();
+  const origem = atuais.findIndex(c => c.id === idOrigem);
+  const destino = atuais.findIndex(c => c.id === idDestino);
+  if (origem < 0 || destino < 0) return;
+  const [coluna] = atuais.splice(origem, 1);
+  atuais.splice(destino, 0, coluna);
+  persistirColunasMural(atuais);
+};
+
+window.renderizarGestaoColunasMural = function () { window.renderizarQuadroMonitor(); };
+
+window.alternarMenuColunaMural = function (id) {
+  colunaMenuAbertoId = colunaMenuAbertoId === id ? null : id;
+  window.renderizarQuadroMonitor();
+};
+
+window.moverCartaoMural = function (tipo, id, categoriaId) {
+  if (!monitorSessao || !obterCategoriasMural().some(c => c.id === categoriaId)) return;
+  const lista = tipo === "monitor" ? localDB.avisos_monitor : localDB.notificacoes;
+  const aviso = lista.find(item => item.id === id);
+  if (!aviso || aviso.categoria === categoriaId) return;
+  aviso.categoria = categoriaId;
+  window.salvarItem(tipo === "monitor" ? "avisos_monitor" : "notificacoes", aviso);
+  window.renderizarQuadroMonitor();
+  window.lancarToast("Comunicado movido para outra lista.", "success");
+};
+
+window.renderizarQuadroMonitor = function () {
+  const board = document.getElementById("mural-monitor-board");
+  if (!board) return;
+  window.atualizarSelectsCategoriaMural();
+  if (!muralColunasCarregado) {
+    board.innerHTML = '<p class="mural-board-loading">Carregando listas do quadro…</p>';
+    return;
+  }
+  const colunas = obterCategoriasMural();
+  const cartoes = [
+    ...localDB.notificacoes.map(a => ({ ...a, _tipoMural: "admin" })),
+    ...localDB.avisos_monitor.map(a => ({ ...a, _tipoMural: "monitor" })),
+  ];
+  const naoLidos = cartoes.length;
+  const subtitulo = document.getElementById("mural-monitor-subtitle");
+  if (subtitulo) subtitulo.textContent = `${colunas.length} listas · ${naoLidos} comunicado(s)`;
+  board.innerHTML = colunas.map(coluna => {
+    const itens = cartoes.filter(a => categoriaMural(a) === coluna.id)
+      .sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+    const menuAberto = colunaMenuAbertoId === coluna.id;
+    return `<section class="mural-column mural-monitor-column" data-coluna-id="${escapeHtml(coluna.id)}">
+      <header class="mural-column-header mural-monitor-column-header" draggable="true" data-drag-list="${escapeHtml(coluna.id)}" title="Arraste para reorganizar esta lista">
+        <h3>${escapeHtml(coluna.nome)}</h3>
+        <div class="mural-list-menu-wrap">
+          <span class="mural-list-count">${itens.length}</span>
+          <button type="button" class="mural-list-menu-button" onclick="alternarMenuColunaMural('${escapeHtml(coluna.id)}')" aria-label="Opções da lista ${escapeHtml(coluna.nome)}"><i class="fa-solid fa-ellipsis"></i></button>
+          <div class="mural-list-menu ${menuAberto ? "open" : ""}">
+            <button type="button" onclick="editarColunaMural('${escapeHtml(coluna.id)}')"><i class="fa-solid fa-pen"></i> Renomear lista</button>
+            <button type="button" class="danger-action" onclick="excluirColunaMural('${escapeHtml(coluna.id)}')"><i class="fa-solid fa-trash"></i> Excluir lista</button>
+          </div>
+        </div>
+      </header>
+      <div class="mural-column-cards mural-monitor-cards" data-drop-coluna="${escapeHtml(coluna.id)}">
+        ${itens.length ? itens.map(a => {
+          const monitor = a._tipoMural === "monitor";
+          const tipo = (a.tipo || "info").replace(/[^a-z]/gi, "");
+          return `<article class="notif-item mural-card ${tipo} mural-monitor-card" draggable="true" data-card-type="${monitor ? "monitor" : "admin"}" data-card-id="${escapeHtml(a.id)}">
+            <div class="mural-card-labels"><span class="notif-pill notif-pill-${tipo}">${monitor ? "MONITORIA" : tipo.toUpperCase()}</span></div>
+            <div class="mural-card-date">${new Date(a.timestamp || Date.now()).toLocaleString("pt-BR")}${a.criadoPor ? ` · ${escapeHtml(a.criadoPor)}` : a.autor ? ` · ${escapeHtml(a.autor)}` : ""}</div>
+            <strong class="mural-card-title">${escapeHtml(a.titulo || "Comunicado")}</strong>
+            <div class="notif-item-preview">${nl2br(a.mensagem || "")}</div>
+            <div class="mural-card-actions">
+              <span class="mural-drag-hint"><i class="fa-solid fa-grip-vertical"></i> Arraste para mover</span>
+              ${monitor
+                ? `<div class="mural-card-buttons"><button type="button" onclick="editarAvisoMonitorMock('${escapeHtml(a.id)}')" aria-label="Editar comunicado"><i class="fa-solid fa-pen"></i></button><button type="button" class="danger-action" onclick="excluirAvisoMonitorMock('${escapeHtml(a.id)}')" aria-label="Excluir comunicado"><i class="fa-solid fa-trash"></i></button></div>`
+                : `<select class="mural-card-move-select" aria-label="Mover comunicado para outra lista" onchange="moverCartaoMural('admin', '${escapeHtml(a.id)}', this.value)">${colunas.map(c => `<option value="${escapeHtml(c.id)}" ${c.id === categoriaMural(a) ? "selected" : ""}>Mover para: ${escapeHtml(c.nome)}</option>`).join("")}</select>`}
+            </div>
+          </article>`;
+        }).join("") : '<div class="mural-column-empty">Solte cartões aqui ou adicione um comunicado</div>'}
+      </div>
+      <button type="button" class="mural-add-card" onclick="abrirFormularioAvisoMonitor('${escapeHtml(coluna.id)}')"><i class="fa-solid fa-plus"></i> Adicionar um cartão</button>
+    </section>`;
+  }).join("") + `<button type="button" class="mural-add-list-tile" onclick="abrirFormularioNovaColunaMural()"><i class="fa-solid fa-plus"></i> Adicionar outra lista</button>`;
+
+  board.querySelectorAll(".mural-monitor-card[draggable='true']").forEach(card => {
+    card.addEventListener("dragstart", event => {
+      card.classList.add("dragging");
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", JSON.stringify({ type: card.dataset.cardType, id: card.dataset.cardId }));
+    });
+    card.addEventListener("dragend", () => card.classList.remove("dragging"));
+  });
+  board.querySelectorAll("[data-drag-list]").forEach(header => {
+    header.addEventListener("dragstart", event => {
+      if (event.target.closest("button")) { event.preventDefault(); return; }
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", JSON.stringify({ type: "list", id: header.dataset.dragList }));
+    });
+  });
+  board.querySelectorAll(".mural-monitor-column").forEach(column => {
+    column.addEventListener("dragover", event => {
+      if (!Array.from(event.dataTransfer.types).includes("text/plain")) return;
+      event.preventDefault();
+    });
+    column.addEventListener("drop", event => {
+      let payload;
+      try { payload = JSON.parse(event.dataTransfer.getData("text/plain")); } catch { return; }
+      if (payload.type !== "list") return;
+      event.preventDefault();
+      event.stopPropagation();
+      window.reordenarColunaMural(payload.id, column.dataset.colunaId);
+    });
+  });
+  board.querySelectorAll("[data-drop-coluna]").forEach(target => {
+    target.addEventListener("dragover", event => { event.preventDefault(); target.classList.add("drag-over"); });
+    target.addEventListener("dragleave", event => { if (!target.contains(event.relatedTarget)) target.classList.remove("drag-over"); });
+    target.addEventListener("drop", event => {
+      event.preventDefault();
+      target.classList.remove("drag-over");
+      try {
+        const card = JSON.parse(event.dataTransfer.getData("text/plain"));
+        window.moverCartaoMural(card.type, card.id, target.dataset.dropColuna);
+      } catch (error) { console.warn("Não foi possível mover o cartão.", error); }
+    });
+  });
+};
+
+window.atualizarSelectsCategoriaMural = function () {
+  const colunas = obterCategoriasMural();
+  ["admin-notif-categoria", "monitor-aviso-categoria"].forEach(id => {
+    const select = document.getElementById(id);
+    if (!select) return;
+    const selecionada = select.value;
+    select.innerHTML = colunas.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.nome)}</option>`).join("");
+    if (colunas.some(c => c.id === selecionada)) select.value = selecionada;
+  });
+};
+
+function renderizarCardMural(n) {
+  const expandida = notifExpandidaId === n.id;
+  const tipo = (n.tipo || "info").replace(/[^a-z]/gi, "");
+  const titulo = n.titulo || "Comunicado";
+  const statusLeitura = n.lido ? "Lido" : "Não lido";
+  const idDispensa = n.monitoria
+    ? `dispensarAvisoMonitor('${escapeHtml(n.origemId)}')`
+    : `dispensarComunicado('${escapeHtml(n.id)}')`;
+  return `
+    <article class="notif-item mural-card ${tipo} ${expandida ? "expandida" : ""}" onclick="expandirNotificacao('${escapeHtml(n.id)}')">
+      <div class="mural-card-labels">
+        <span class="notif-pill notif-pill-${tipo}">${tipo.toUpperCase()}</span>
+        <span class="mural-read-state ${n.lido ? "is-read" : "is-unread"}">${n.lido ? '<i class="fa-solid fa-check"></i>' : '<i class="fa-regular fa-circle"></i>'} ${statusLeitura}</span>
+      </div>
+      <div class="mural-card-date">${new Date(n.timestamp || Date.now()).toLocaleString("pt-BR")}</div>
+      <strong class="mural-card-title">${escapeHtml(titulo)}</strong>
+      <div class="notif-item-body">
+        ${expandida
+          ? `<div class="notif-item-full">${nl2br(n.mensagem || "")}</div>`
+          : `<div class="notif-item-preview">${nl2br(n.mensagem || "")}</div>`}
+      </div>
+      <div class="mural-card-actions">
+        ${!expandida ? '<span class="notif-item-hint">Toque para expandir</span>' : '<span></span>'}
+        ${!n.lido ? `<button class="mural-mark-read" onclick="event.stopPropagation(); ${idDispensa}" title="Marcar como lido"><i class="fa-solid fa-check"></i> Marcar como lido</button>` : ""}
+      </div>
+    </article>`;
+}
+
+window.renderizarMural = function () {
+  const lista = document.getElementById("mural-lista");
+  const quadro = document.getElementById("mural-quadro");
+  if (!lista || !quadro) return;
   const ativas = notificacoesAtivasParaOperador();
+  const view = localStorage.getItem(CHAVE_MURAL_VISUALIZACAO) === "quadro" ? "quadro" : "lista";
+  const btnLista = document.getElementById("mural-view-lista");
+  const btnQuadro = document.getElementById("mural-view-quadro");
+  document.getElementById("mural-count").textContent = `${ativas.filter(n => !n.lido).length} não lido(s) · ${ativas.length} aviso(s)`;
+  lista.hidden = view !== "lista";
+  quadro.hidden = view !== "quadro";
+  btnLista?.classList.toggle("active", view === "lista");
+  btnQuadro?.classList.toggle("active", view === "quadro");
+  btnLista?.setAttribute("aria-pressed", String(view === "lista"));
+  btnQuadro?.setAttribute("aria-pressed", String(view === "quadro"));
   if (ativas.length === 0) {
-    cont.innerHTML = `<div class="notif-modal-empty">
+    const vazio = `<div class="notif-modal-empty">
       <i class="fa-solid fa-bell-slash"></i>
       <p>Nenhum comunicado no momento.</p>
     </div>`;
-    return;
+    lista.innerHTML = vazio;
+  } else {
+    lista.innerHTML = ativas.map(renderizarCardMural).join("");
   }
-  cont.innerHTML = ativas.map(n => {
-    const expandida = notifExpandidaId === n.id;
-    const tipo = (n.tipo || "info").replace(/[^a-z]/gi, "");
-    const titulo = n.titulo || "Comunicado";
-    const statusLeitura = n.lido ? "Lido" : "Não lido";
-    const idDispensa = n.monitoria ? `dispensarAvisoMonitor('${escapeHtml(n.origemId)}')` : `dispensarComunicado('${escapeHtml(n.id)}')`;
-    return `
-      <div class="notif-item ${tipo} ${expandida ? 'expandida' : ''}" onclick="expandirNotificacao('${escapeHtml(n.id)}')">
-        <div class="notif-item-header">
-          <div class="notif-item-title">
-            <span class="notif-pill notif-pill-${tipo}">${tipo.toUpperCase()}</span>
-            <strong>${escapeHtml(titulo)} <small>(${statusLeitura})</small></strong>
-          </div>
-          <div class="notif-item-meta">
-            <span class="notif-time">${new Date(n.timestamp).toLocaleString("pt-BR")}</span>
-            <button class="notif-dismiss" onclick="event.stopPropagation(); ${idDispensa}" title="Marcar como lido para mim">
-              <i class="fa-solid fa-xmark"></i>
-            </button>
-          </div>
-        </div>
-        <div class="notif-item-body">
-          ${expandida
-            ? `<div class="notif-item-full">${nl2br(n.mensagem)}</div>`
-            : `<div class="notif-item-preview">${nl2br(n.mensagem)}</div>`}
-        </div>
-        ${!expandida ? `<div class="notif-item-hint">Toque para expandir</div>` : ''}
-      </div>`;
+  quadro.innerHTML = obterCategoriasMural().map(categoria => {
+    const cards = ativas.filter(n => categoriaMural(n) === categoria.id);
+    return `<section class="mural-column" aria-label="${escapeHtml(categoria.nome)}">
+      <header class="mural-column-header"><h3>${escapeHtml(categoria.nome)}</h3><span>${cards.length}</span></header>
+      <div class="mural-column-cards">${cards.length ? cards.map(renderizarCardMural).join("") : '<p class="mural-column-empty">Nenhum aviso</p>'}</div>
+    </section>`;
   }).join("");
 };
 
@@ -1499,6 +1826,7 @@ window.forcarLogoutMonitorAdmin = function (monitorId, monitorNome) {
 
 window.enviarNotificacaoAdminMock = function () {
   const tipo  = document.getElementById("admin-notif-tipo")?.value || "info";
+  const categoria = document.getElementById("admin-notif-categoria")?.value || obterCategoriasMural()[0]?.id || "informativos_internos";
   const titulo = document.getElementById("admin-notif-titulo")?.value.trim() || "Comunicado";
   const msg   = document.getElementById("admin-notif-msg")?.value.trim();
   if (!msg) { window.lancarToast("Escreva uma mensagem.", "danger"); return; }
@@ -1506,7 +1834,7 @@ window.enviarNotificacaoAdminMock = function () {
 
   const notif = {
     id: "N-" + Date.now() + "-" + Math.floor(1000 + Math.random() * 9000),
-    tipo, titulo, mensagem: msg,
+    tipo, categoria, titulo, mensagem: msg,
     timestamp: Date.now(),
     autor: "Administração",
   };
@@ -1768,6 +2096,10 @@ window.atualizarApenasTempoEStatusModal = function () {
 // RENDERIZAÇÃO PRINCIPAL
 // --------------------------------------------------------------------------
 window.renderizarTudo = function () {
+  window.atualizarSelectsCategoriaMural();
+  if (monitorSessao && document.getElementById("tela-mural-monitor")?.classList.contains("active")) {
+    window.renderizarQuadroMonitor();
+  }
   const min = (t) => Math.floor((Date.now() - t) / 60000);
   const monitoresAtivos = getMonitoresAtivosUnicos();
   const casos = listaCasos();
@@ -1792,9 +2124,7 @@ window.renderizarTudo = function () {
 
   // 2. Sino
   window.renderizarSino();
-  if (document.getElementById("modal-notif-operador")?.classList.contains("open")) {
-    window.renderizarModalNotificacoes();
-  }
+  if (document.getElementById("tela-mural")?.classList.contains("active")) window.renderizarMural();
 
   // 3. Chamado do RH (modal obrigatório, se houver algo pendente pra minha PA)
   window.verificarAvisosRHPendentes();
@@ -2225,9 +2555,6 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  document.getElementById("modal-notif-operador")?.addEventListener("click", (e) => {
-    if (e.target.id === "modal-notif-operador") window.fecharModalNotificacoes();
-  });
   document.getElementById("modal-detalhe-caso")?.addEventListener("click", (e) => {
     if (e.target.id === "modal-detalhe-caso") window.fecharModalCaso();
   });
@@ -2238,7 +2565,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (e.target.id === "modal-roteiros") window.fecharModalRoteiros();
   });
   document.getElementById("modal-enviar-aviso-monitor")?.addEventListener("click", (e) => {
-    if (e.target.id === "modal-enviar-aviso-monitor") window.fecharModalEnviarAvisoMonitor();
+    if (e.target.id === "modal-enviar-aviso-monitor") window.fecharFormularioAvisoMonitor();
   });
 
   if (operadorSessao) {

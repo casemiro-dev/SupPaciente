@@ -180,23 +180,6 @@
     </div>
   </div>
 
-  <!-- Modal de notificações (operador) -->
-  <div id="modal-notif-operador" class="modal-overlay" role="dialog" aria-modal="true">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3><i class="fa-solid fa-bell" style="color:var(--primary);"></i> Comunicados</h3>
-        <div class="modal-header-actions">
-          <button class="btn-close-modal" onclick="fecharModalNotificacoes()" aria-label="Fechar">
-            <i class="fa-solid fa-xmark"></i>
-          </button>
-        </div>
-      </div>
-      <div class="modal-body">
-        <div id="notif-modal-lista" class="notif-modal-lista"></div>
-      </div>
-    </div>
-  </div>
-
   <!-- Modal de chamado do RH (operador) — obrigatório, sem botão de fechar -->
   <div id="modal-aviso-rh" class="modal-overlay modal-rh-urgente" role="alertdialog" aria-modal="true">
     <div class="modal-card">
@@ -494,6 +477,10 @@
           </select>
         </div>
         <div class="input-group">
+          <label>Coluna do mural</label>
+          <select id="admin-notif-categoria"></select>
+        </div>
+        <div class="input-group">
           <label>Título curto</label>
           <input type="text" id="admin-notif-titulo" maxlength="80" placeholder="Ex: Manutenção CRM 14h">
         </div>
@@ -615,9 +602,10 @@
             title="Abrir Gerador de Ofertas">
             <i class="fa-solid fa-tag"></i> DESKontinho TOP
           </button>
-          <button class="btn-bell" id="btn-bell-notif" onclick="abrirModalNotificacoes()" aria-label="Comunicados"
-            title="Comunicados">
+          <button class="btn-bell" id="btn-bell-notif" onclick="abrirModalNotificacoes()" aria-label="Mural de Avisos"
+            title="Mural de Avisos">
             <i class="fa-solid fa-bell"></i>
+            <span>Mural de Avisos</span>
             <span id="bell-badge" class="bell-badge" style="display:none;">0</span>
           </button>
           <button onclick="limparSessaoESairMock()" class="btn-back" style="margin:0;">
@@ -709,6 +697,33 @@
       <h3><i class="fa-solid fa-clock-rotate-left"></i> Seus chamados recentes</h3>
       <div id="lista-casos-operador" class="grid-cards-container"></div>
     </div>
+  </div>
+
+  <!-- =====================================================================
+       TELA: MURAL DE AVISOS DO OPERADOR
+       ===================================================================== -->
+  <div id="tela-mural" class="screen monitor-screen-wide">
+    <div class="user-info-bar mural-topbar">
+      <div class="mural-heading">
+        <button type="button" class="btn-secondary mural-back" onclick="fecharModalNotificacoes()" aria-label="Voltar ao terminal">
+          <i class="fa-solid fa-arrow-left"></i>
+        </button>
+        <h2><i class="fa-solid fa-bell" style="color:var(--primary);"></i> Mural de Avisos</h2>
+      </div>
+      <div class="mural-toolbar">
+        <span id="mural-count" class="mural-count"></span>
+        <div class="mural-view-toggle" role="group" aria-label="Opção de visualização do mural">
+          <button type="button" id="mural-view-lista" onclick="definirVisualizacaoMural('lista')" aria-pressed="false">
+            <i class="fa-solid fa-list"></i> Lista
+          </button>
+          <button type="button" id="mural-view-quadro" onclick="definirVisualizacaoMural('quadro')" aria-pressed="false">
+            <i class="fa-solid fa-table-columns"></i> Quadro
+          </button>
+        </div>
+      </div>
+    </div>
+    <div id="mural-lista" class="mural-lista"></div>
+    <div id="mural-quadro" class="mural-quadro" aria-label="Avisos organizados em colunas"></div>
   </div>
 
   <!-- =====================================================================
@@ -807,19 +822,55 @@
     </div>
   </div>
 
-  <!-- Modal de envio de aviso da monitoria -->
+  <!-- Página dedicada do quadro de avisos da monitoria -->
+  <div id="tela-mural-monitor" class="screen monitor-screen-wide">
+    <div class="user-info-bar mural-monitor-topbar">
+      <div class="mural-heading">
+          <button type="button" class="btn-secondary mural-back" onclick="fecharModalEnviarAvisoMonitor()" aria-label="Voltar ao console da monitoria">
+          <i class="fa-solid fa-arrow-left"></i>
+        </button>
+        <div>
+          <h2><i class="fa-solid fa-table-columns" style="color:var(--primary);"></i> Quadro de avisos</h2>
+          <span id="mural-monitor-subtitle" class="mural-monitor-subtitle"></span>
+        </div>
+      </div>
+      <div class="mural-toolbar">
+        <button type="button" class="btn-success mural-new-card" onclick="abrirFormularioAvisoMonitor()">
+          <i class="fa-solid fa-plus"></i> Novo comunicado
+        </button>
+        <button type="button" class="btn-secondary" onclick="abrirFormularioNovaColunaMural()">
+          <i class="fa-solid fa-plus"></i> Adicionar lista
+        </button>
+      </div>
+    </div>
+    <div id="mural-nova-coluna-form" class="mural-new-column-form" hidden>
+      <label for="mural-coluna-nome">Nome da nova lista</label>
+      <input id="mural-coluna-nome" type="text" maxlength="50" placeholder="Ex.: Avisos de sistema">
+      <button id="mural-coluna-salvar" type="button" class="btn-success" onclick="salvarColunaMural()">
+        <i class="fa-solid fa-plus"></i> Criar lista
+      </button>
+      <button id="mural-coluna-cancelar" type="button" class="btn-secondary" onclick="cancelarEdicaoColunaMural()" hidden>Cancelar</button>
+    </div>
+    <div id="mural-monitor-board" class="mural-monitor-board" aria-label="Quadro Trello de comunicados"></div>
+  </div>
+
+  <!-- Modal para criar/editar cartão de aviso -->
   <div id="modal-enviar-aviso-monitor" class="modal-overlay" role="dialog" aria-modal="true">
     <div class="modal-card">
       <div class="modal-header">
         <h3><i class="fa-solid fa-bullhorn" style="color:var(--primary);"></i> Transmitir aviso para os operadores</h3>
         <div class="modal-header-actions">
-          <button class="btn-close-modal" onclick="fecharModalEnviarAvisoMonitor()" aria-label="Fechar">
+          <button class="btn-close-modal" onclick="fecharFormularioAvisoMonitor()" aria-label="Fechar">
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
       </div>
       <div class="modal-body">
         <input type="hidden" id="monitor-aviso-id-edicao">
+        <div class="input-group">
+          <label for="monitor-aviso-categoria">Coluna do mural</label>
+          <select id="monitor-aviso-categoria"></select>
+        </div>
         <div class="input-group">
           <label for="monitor-aviso-titulo">Título do aviso</label>
           <input type="text" id="monitor-aviso-titulo" placeholder="Ex: Mudança na fila / Treinamento às 15h">
@@ -839,12 +890,6 @@
           </button>
         </div>
 
-        <h3 style="margin-top:24px; font-size:1rem;"><i class="fa-solid fa-clock-rotate-left"></i> Comunicados ativos
-          (<span id="count-avisos-monitor">0</span>)</h3>
-        <p style="color:var(--text-muted); font-size:0.85rem; margin-bottom:10px;">
-          Os comunicados ficam visíveis para a equipe de operadores até serem removidos aqui.
-        </p>
-        <div id="lista-avisos-monitor-historico" class="notif-history"></div>
       </div>
     </div>
   </div>

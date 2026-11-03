@@ -912,12 +912,14 @@ button:focus-visible { outline: 3px solid var(--primary-ring); outline-offset: 2
 /* ---------- 28. SINO DE NOTIFICAÇÕES ---------- */
 .btn-bell {
   position: relative;
-  width: 42px; height: 42px; padding: 0;
-  border-radius: 999px;
+  width: auto; min-height: 42px; padding: 0 14px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--primary);
   border: 1.5px solid var(--border);
-  font-size: 1rem;
+  font-size: 0.9rem; font-weight: 700;
+  white-space: nowrap;
 }
 .btn-bell:hover {
   background: var(--primary-soft);
@@ -938,9 +940,6 @@ button:focus-visible { outline: 3px solid var(--primary-ring); outline-offset: 2
   line-height: 1;
 }
 
-.notif-modal-lista {
-  display: flex; flex-direction: column; gap: 10px;
-}
 .notif-modal-empty {
   text-align: center; padding: 32px 16px;
   color: var(--text-muted);
@@ -1070,4 +1069,125 @@ button:focus-visible { outline: 3px solid var(--primary-ring); outline-offset: 2
 
 .btn-deskontinho:active {
   transform: translateY(1px);
+}
+
+/* ---------- MURAL DE AVISOS: PÁGINA E QUADRO ---------- */
+.mural-topbar { gap: 16px; flex-wrap: wrap; }
+.mural-heading, .mural-toolbar, .mural-view-toggle { display: flex; align-items: center; gap: 10px; }
+.mural-heading h2 { margin: 0; font-size: 1.2rem; }
+.mural-back { width: 42px; height: 42px; padding: 0; margin: 0; }
+.mural-toolbar { margin-left: auto; }
+.mural-count { color: var(--text-muted); font-size: 0.82rem; white-space: nowrap; }
+.mural-view-toggle { padding: 3px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-alt); }
+.mural-view-toggle button {
+  width: auto; margin: 0; padding: 7px 10px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--text-muted); font-size: 0.82rem; font-weight: 650;
+}
+.mural-view-toggle button.active { background: var(--surface); color: var(--primary); box-shadow: var(--shadow-sm); }
+.mural-lista { max-width: 1040px; margin: 14px auto 0; display: flex; flex-direction: column; gap: 10px; }
+.mural-quadro {
+  display: grid; grid-auto-flow: column; grid-auto-columns: minmax(230px, 1fr);
+  gap: 10px; margin-top: 14px; padding: 12px; overflow-x: auto; align-items: start;
+  background: #17191c; border-radius: 12px; scrollbar-color: #51565c #25282c;
+}
+.mural-quadro[hidden], .mural-lista[hidden] { display: none; }
+.mural-column {
+  min-width: 0; max-height: min(70vh, 760px); display: flex; flex-direction: column;
+  overflow: hidden; background: #101214; border: 1px solid #30343a; border-radius: 10px;
+}
+.mural-column-header {
+  min-height: 44px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  color: #e7e9ec; border-bottom: 1px solid #30343a;
+}
+.mural-column-header h3 { margin: 0; font-size: 0.82rem; line-height: 1.3; }
+.mural-column-header > span { color: #a9afb7; font-size: 0.75rem; }
+.mural-column-cards { display: flex; flex-direction: column; gap: 8px; padding: 8px; overflow-y: auto; min-height: 100px; }
+.mural-column-empty { padding: 18px 8px; margin: 0; text-align: center; color: #818891; font-size: 0.8rem; }
+.notif-item.mural-card {
+  padding: 11px; background: #24272b; border: 1px solid #34383e; border-left: 3px solid var(--primary);
+  border-radius: 8px; color: #e5e7ea; cursor: pointer;
+}
+.notif-item.mural-card:hover, .notif-item.mural-card.expandida { background: #2b2f34; border-color: #555b63; }
+.mural-card-labels { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.mural-card-date { margin-bottom: 7px; color: #a6adb5; font-size: 0.72rem; }
+.mural-card-title { display: block; margin-bottom: 8px; color: #f0f1f3; font-size: 0.86rem; line-height: 1.4; }
+.mural-read-state { font-size: 0.7rem; white-space: nowrap; }
+.mural-read-state.is-unread { color: #f6c65b; }
+.mural-read-state.is-read { color: #77c99b; }
+.mural-card .notif-item-preview { color: #c1c6cc; font-size: 0.8rem; }
+.mural-card .notif-item-full { color: #e5e7ea; background: #1c1f22; border-color: #3a3e44; font-size: 0.82rem; }
+.mural-card-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.mural-card .notif-item-hint { margin: 0; color: #9299a1; text-align: left; font-size: 0.7rem; }
+.mural-mark-read { width: auto; margin: 0; padding: 5px 7px; border: 1px solid #4b6655; background: #26392e; color: #a8e0ba; font-size: 0.7rem; white-space: nowrap; }
+.mural-mark-read:hover { background: #31513d; }
+@media (max-width: 640px) {
+  .mural-topbar { align-items: flex-start; }
+  .mural-toolbar { width: 100%; justify-content: space-between; margin-left: 0; }
+  .mural-quadro { grid-auto-columns: minmax(245px, 84vw); margin-left: -4px; margin-right: -4px; }
+  .mural-column { max-height: 68vh; }
+}
+
+.mural-history-category { display: inline-block; margin: 5px 0; padding: 3px 8px; border-radius: 999px; background: var(--primary-soft); color: var(--primary); font-size: 0.72rem; font-weight: 700; }
+
+/* Quadro Trello da monitoria */
+.mural-monitor-topbar { flex-wrap: wrap; gap: 14px; }
+.mural-monitor-topbar .mural-toolbar { margin-left: auto; }
+.mural-monitor-subtitle { display: block; margin-top: 3px; color: var(--text-muted); font-size: 0.76rem; }
+.mural-new-card { width: auto; margin: 0; white-space: nowrap; }
+.mural-new-column-form {
+  display: flex; align-items: center; gap: 9px; margin: 12px 0; padding: 12px;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.mural-new-column-form[hidden] { display: none; }
+.mural-new-column-form label { font-size: 0.84rem; font-weight: 700; white-space: nowrap; }
+.mural-new-column-form input { max-width: 340px; margin: 0; }
+.mural-new-column-form button { width: auto; margin: 0; white-space: nowrap; }
+.mural-monitor-board {
+  display: flex; align-items: flex-start; gap: 12px; min-height: 65vh; margin-top: 12px;
+  padding: 14px; overflow-x: auto; overflow-y: hidden; background: #17191c; border-radius: 12px;
+  scrollbar-color: #51565c #25282c;
+}
+.mural-board-loading { color: #d4d8dc; padding: 16px; }
+.mural-monitor-column {
+  flex: 0 0 292px; width: 292px; max-height: calc(100vh - 210px); background: #101214;
+  border: 1px solid #30343a; border-radius: 10px; overflow: visible;
+}
+.mural-monitor-column-header { min-height: 48px; padding: 9px 10px 9px 13px; }
+.mural-monitor-column-header h3 { flex: 1; color: #e7e9ec; font-size: 0.88rem; }
+.mural-list-menu-wrap { position: relative; display: flex; align-items: center; gap: 6px; }
+.mural-list-count { color: #9ca3aa; font-size: 0.76rem; }
+.mural-list-menu-button { width: 30px; height: 30px; margin: 0; padding: 0; border: 0; background: transparent; color: #aeb4bb; font-size: 1rem; }
+.mural-list-menu-button:hover { background: #30343a; color: #fff; }
+.mural-list-menu { display: none; position: absolute; z-index: 5; top: 34px; right: 0; min-width: 170px; padding: 5px; background: #282c31; border: 1px solid #42474e; border-radius: 8px; box-shadow: 0 10px 28px #0008; }
+.mural-list-menu.open { display: flex; flex-direction: column; }
+.mural-list-menu-wrap:has(.mural-list-menu.open) { z-index: 20; }
+.mural-list-menu button { width: 100%; margin: 0; padding: 9px 10px; text-align: left; background: transparent; color: #e8eaed; border: 0; font-size: 0.8rem; }
+.mural-list-menu button:hover { background: #393e44; }
+.mural-list-menu .danger-action, .mural-card-buttons .danger-action { color: #ff9a9a; }
+.mural-monitor-cards { min-height: 115px; max-height: calc(100vh - 310px); padding: 9px; transition: background 120ms ease, outline-color 120ms ease; }
+.mural-monitor-cards.drag-over { background: #263329; outline: 2px dashed #70bd87; outline-offset: -4px; }
+.notif-item.mural-monitor-card { padding: 11px; background: #24272b; border: 1px solid #373b41; border-left: 3px solid var(--primary); border-radius: 8px; cursor: grab; }
+.notif-item.mural-monitor-card:active { cursor: grabbing; }
+.notif-item.mural-monitor-card.dragging { opacity: 0.4; transform: rotate(1deg); }
+.mural-monitor-card .mural-card-title { font-size: 0.87rem; }
+.mural-monitor-card .notif-item-preview { color: #c1c6cc; font-size: 0.8rem; white-space: normal; -webkit-line-clamp: 5; }
+.mural-drag-hint { color: #9098a1; font-size: 0.69rem; white-space: nowrap; }
+.mural-card-buttons { display: flex; gap: 5px; }
+.mural-card-buttons button { width: 29px; height: 28px; margin: 0; padding: 0; border: 1px solid #454a51; background: #2e3237; color: #dce0e3; font-size: 0.75rem; }
+.mural-card-buttons button:hover { border-color: var(--primary); }
+.mural-card-buttons .danger-action:hover { border-color: #d96b6b; background: #492c2e; }
+.mural-card-move-select { width: auto; max-width: 150px; margin: 0; padding: 5px 7px; border: 1px solid #454a51; background: #2e3237; color: #dce0e3; font-size: 0.68rem; }
+.mural-add-card { width: calc(100% - 18px); margin: 0 9px 9px; padding: 8px; text-align: left; background: transparent; color: #aeb4bb; border: 1px solid transparent; font-size: 0.8rem; }
+.mural-add-card:hover { background: #25292e; color: #fff; border-color: #3b4046; box-shadow: none; }
+.mural-add-list-tile { flex: 0 0 230px; width: 230px; min-height: 52px; margin: 0; padding: 12px; text-align: left; background: #ffffff20; color: #f0f1f3; border: 1px solid #ffffff25; border-radius: 10px; font-weight: 650; }
+.mural-add-list-tile:hover { background: #ffffff30; box-shadow: none; }
+@media (max-width: 640px) {
+  .mural-monitor-topbar { align-items: flex-start; }
+  .mural-monitor-topbar .mural-toolbar { width: 100%; margin-left: 0; }
+  .mural-new-column-form { align-items: stretch; flex-wrap: wrap; }
+  .mural-new-column-form label { width: 100%; }
+  .mural-new-column-form input { flex: 1 1 100%; max-width: none; }
+  .mural-monitor-board { min-height: 68vh; margin-left: -4px; margin-right: -4px; padding: 9px; }
+  .mural-monitor-column { flex-basis: min(292px, 84vw); width: min(292px, 84vw); max-height: 74vh; }
+  .mural-monitor-cards { max-height: 58vh; }
 }
