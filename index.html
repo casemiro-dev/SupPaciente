@@ -918,7 +918,16 @@
         </div>
         <div class="input-group">
           <label for="monitor-aviso-mensagem">Mensagem do comunicado</label>
-          <textarea id="monitor-aviso-mensagem" placeholder="Digite aqui a mensagem detalhada..."></textarea>
+          <div class="rich-editor" id="monitor-aviso-editor-wrap">
+            <div class="rich-editor-toolbar" role="toolbar" aria-label="Formatação da mensagem">
+              <button type="button" class="rich-tool" onclick="formatarAvisoMonitor('bold')" title="Negrito"><i class="fa-solid fa-bold"></i></button>
+              <button type="button" class="rich-tool" onclick="formatarAvisoMonitor('italic')" title="Itálico"><i class="fa-solid fa-italic"></i></button>
+              <button type="button" class="rich-tool" onclick="formatarAvisoMonitor('underline')" title="Sublinhado"><i class="fa-solid fa-underline"></i></button>
+              <label class="rich-color-tool" title="Cor do texto"><i class="fa-solid fa-palette"></i><input type="color" id="monitor-aviso-cor" value="#4f46e5" oninput="formatarCorAvisoMonitor(this.value)" aria-label="Escolher cor do texto"></label>
+              <button type="button" class="rich-tool" onclick="formatarAvisoMonitor('removeFormat')" title="Limpar formatação"><i class="fa-solid fa-eraser"></i></button>
+            </div>
+            <div id="monitor-aviso-mensagem" class="rich-editor-content" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Digite aqui a mensagem detalhada..."></div>
+          </div>
         </div>
         <div style="display:flex; gap:10px;">
           <button id="btn-enviar-aviso-monitor" onclick="enviarAvisoMonitorMock()" class="btn-success"
