@@ -38,6 +38,40 @@ function escapeHtml(v) {
 }
 function nl2br(v)        { return escapeHtml(v).replace(/\n/g, "<br>"); }
 function inlineTexto(v)  { return escapeHtml(v).replace(/\s+/g, " ").trim(); }
+function sanitizarHtmlAviso(html) {
+  const template = document.createElement("template");
+  template.innerHTML = String(html || "");
+  const permitidas = new Set(["B", "STRONG", "I", "EM", "U", "S", "BR", "SPAN", "FONT", "DIV", "P"]);
+  const corValida = valor => /^#[0-9a-f]{3,8}$/i.test(String(valor || ""));
+  const limpar = parent => Array.from(parent.childNodes).forEach(node => {
+    if (node.nodeType === Node.COMMENT_NODE) { node.remove(); return; }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if (!permitidas.has(node.tagName)) {
+      while (node.firstChild) parent.insertBefore(node.firstChild, node);
+      node.remove();
+      return;
+    }
+    const cor = node.tagName === "FONT" ? node.getAttribute("color") : node.style?.color;
+    Array.from(node.attributes).forEach(attr => node.removeAttribute(attr.name));
+    if (corValida(cor)) node.setAttribute("style", `color:${cor}`);
+    limpar(node);
+  });
+  limpar(template.content);
+  return template.innerHTML.trim();
+}
+function htmlMensagemAviso(valor) {
+  const texto = String(valor || "");
+  const possuiFormatacao = /<\s*(b|strong|i|em|u|s|span|font|br|div|p)(\s|>)/i.test(texto);
+  return sanitizarHtmlAviso(possuiFormatacao ? texto : escapeHtml(texto).replace(/\n/g, "<br>"));
+}
+window.formatarAvisoMonitor = function (comando) {
+  document.getElementById("monitor-aviso-mensagem")?.focus();
+  document.execCommand(comando, false, null);
+};
+window.formatarCorAvisoMonitor = function (cor) {
+  document.getElementById("monitor-aviso-mensagem")?.focus();
+  document.execCommand("foreColor", false, cor);
+};
 window.escapeHtml = escapeHtml;
 
 window.alternarVisibilidadeSenha = function (inputId, botao) {
@@ -118,6 +152,8 @@ let chatMensagens = [];
 let chatNaoLidas = 0;
 let chatMonitorSelecionado = "";
 let chatContatoSelecionado = "";
+let chatNaoLidasPorContato = {};
+let chatUltimaAtividadePorContato = {};
 
 // Fila de chamados do RH ainda não exibidos/confirmados pelo operador nesta aba.
 const avisosRHJaNotificados = new Set();
@@ -182,11 +218,14 @@ window.inicializarSincronismoFirebase = function () {
       if (chatMensagens.some(m => m.id === msg.id)) return;
       chatMensagens.push(msg);
       chatMensagens = chatMensagens.slice(-80);
-      if (!chatAberto && msg.autorId !== sessao.id) {
+      chatUltimaAtividadePorContato[msg.autor] = msg.timestamp;
+      if (msg.autorId !== sessao.id && chatContatoSelecionado !== msg.autor) {
         chatNaoLidas++;
+        chatNaoLidasPorContato[msg.autor] = (chatNaoLidasPorContato[msg.autor] || 0) + 1;
         atualizarBadgeChat();
         window.lancarToast(`Nova mensagem de ${msg.autor}.`, "info");
       }
+      renderizarContatosChat();
       renderizarChat();
       setTimeout(() => { try { window.fbRemove(snap.ref); } catch (e) {} }, 30_000);
     });
@@ -478,10 +517,12 @@ function renderizarContatosChat() {
     box.innerHTML = `<div class="chat-contacts-empty"><i class="fa-solid fa-user-slash"></i><span>Nenhum contato online.</span></div>`;
     return;
   }
+  contatos.sort((a, b) => (chatUltimaAtividadePorContato[b.nome] || 0) - (chatUltimaAtividadePorContato[a.nome] || 0));
   box.innerHTML = `<div class="chat-contacts-title">${operadorSessao ? "Monitores disponíveis" : "Operadores online"}</div>` + contatos.map(c => `
     <button type="button" class="chat-contact ${c.nome === chatContatoSelecionado ? "active" : ""}" data-chat-contato="${escapeHtml(c.nome)}">
       <span class="chat-avatar">${escapeHtml(c.nome.charAt(0).toUpperCase())}</span>
       <span class="chat-contact-copy"><strong>${escapeHtml(c.nome)}</strong><small><i class="fa-solid fa-circle"></i> ${escapeHtml(c.detalhe)}</small></span>
+      ${chatNaoLidasPorContato[c.nome] ? `<span class="chat-contact-unread" aria-label="${chatNaoLidasPorContato[c.nome]} mensagem(ns) não lida(s)">${chatNaoLidasPorContato[c.nome] > 99 ? "99+" : chatNaoLidasPorContato[c.nome]}</span>` : ""}
     </button>`).join("");
   box.querySelectorAll("[data-chat-contato]").forEach(el => {
     el.addEventListener("click", () => window.selecionarContatoChat(el.dataset.chatContato));
@@ -494,6 +535,11 @@ function renderizarContatosChat() {
 
 window.selecionarContatoChat = function (nome) {
   chatContatoSelecionado = nome || "";
+  if (chatContatoSelecionado && chatNaoLidasPorContato[chatContatoSelecionado]) {
+    chatNaoLidas -= chatNaoLidasPorContato[chatContatoSelecionado];
+    delete chatNaoLidasPorContato[chatContatoSelecionado];
+    atualizarBadgeChat();
+  }
   const input = document.getElementById("chat-input");
   const submit = document.querySelector(".chat-compose button[type='submit']");
   const titulo = document.getElementById("chat-contact-title");
@@ -559,7 +605,9 @@ window.enviarMensagemChat = function (event) {
   window.fbSet(destino, msg);
   chatMensagens.push(msg);
   chatMensagens = chatMensagens.slice(-80);
+  chatUltimaAtividadePorContato[destinatarioNome] = msg.timestamp;
   input.value = "";
+  renderizarContatosChat();
   renderizarChat();
   setTimeout(() => window.fbRemove(destino), 30_000);
 };
@@ -712,7 +760,7 @@ window.renderizarHistoricoAvisosMonitor = function () {
       <div>
         <strong>${escapeHtml(a.titulo || "Comunicado")}</strong>
         <span class="mural-history-category">${escapeHtml(obterCategoriasMural().find(c => c.id === categoriaMural(a))?.nome || "Informativos internos")}</span>
-        <div style="white-space:pre-wrap; color:var(--text-muted); font-size:0.82rem; margin-top:4px;">${nl2br(a.mensagem || "")}</div>
+        <div class="aviso-rich-preview" style="color:var(--text-muted); font-size:0.82rem; margin-top:4px;">${htmlMensagemAviso(a.mensagem || "")}</div>
         <div class="nh-time">
           Enviado por ${escapeHtml(a.criadoPor || "Monitoria")} · ${new Date(a.timestamp).toLocaleString("pt-BR")}
         </div>
@@ -735,7 +783,7 @@ window.cancelarEdicaoAvisoMonitor = function () {
   const botaoEnviar = document.getElementById("btn-enviar-aviso-monitor");
   const botaoCancelar = document.getElementById("btn-cancelar-edicao-aviso-mon");
   if (titulo) titulo.value = "";
-  if (mensagem) mensagem.value = "";
+  if (mensagem) mensagem.innerHTML = "";
   const categoria = document.getElementById("monitor-aviso-categoria");
   if (categoria) categoria.value = obterCategoriasMural()[0]?.id || "";
   if (idEdicao) idEdicao.value = "";
@@ -749,7 +797,7 @@ window.editarAvisoMonitorMock = function (id) {
   if (!aviso) return;
   avisoMonitorEditandoId = id;
   document.getElementById("monitor-aviso-titulo").value = aviso.titulo || "";
-  document.getElementById("monitor-aviso-mensagem").value = aviso.mensagem || "";
+  document.getElementById("monitor-aviso-mensagem").innerHTML = htmlMensagemAviso(aviso.mensagem || "");
   window.atualizarSelectsCategoriaMural();
   document.getElementById("monitor-aviso-categoria").value = categoriaMural(aviso);
   document.getElementById("monitor-aviso-id-edicao").value = id;
@@ -773,10 +821,12 @@ window.excluirAvisoMonitorMock = function (id) {
 window.enviarAvisoMonitorMock = function () {
   if (!monitorSessao) return;
   const titulo = document.getElementById("monitor-aviso-titulo")?.value.trim();
-  const mensagem = document.getElementById("monitor-aviso-mensagem")?.value.trim();
+  const editorMensagem = document.getElementById("monitor-aviso-mensagem");
+  const mensagem = sanitizarHtmlAviso(editorMensagem?.innerHTML || "");
+  const textoMensagem = editorMensagem?.innerText?.trim() || "";
   const categoria = document.getElementById("monitor-aviso-categoria")?.value || obterCategoriasMural()[0]?.id;
   const idEdicao = document.getElementById("monitor-aviso-id-edicao")?.value || avisoMonitorEditandoId;
-  if (!titulo || !mensagem) {
+  if (!titulo || !textoMensagem) {
     window.lancarToast("Preencha o título e a mensagem do comunicado.", "danger");
     return;
   }
@@ -833,7 +883,7 @@ window.verificarAvisosMonitorPendentes = function () {
   document.getElementById("aviso-monitor-hora").innerHTML =
     `<i class="fa-regular fa-clock"></i> ${new Date(proximo.timestamp).toLocaleString("pt-BR")}`;
   document.getElementById("aviso-monitor-titulo").innerText = proximo.titulo || "Comunicado";
-  document.getElementById("aviso-monitor-mensagem").innerHTML = nl2br(proximo.mensagem || "");
+  document.getElementById("aviso-monitor-mensagem").innerHTML = htmlMensagemAviso(proximo.mensagem || "");
   document.getElementById("modal-btn-confirmar-aviso-monitor").onclick = function () {
     window.confirmarAvisoMonitor(proximo.id);
   };
@@ -1235,7 +1285,7 @@ window.iniciarSessaoOperadorMock = function () {
     id: "op_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
     nome, pa: parseInt(pa, 10),
   };
-  chatInicioSessao = Date.now(); chatMensagens = []; chatNaoLidas = 0; chatMonitorSelecionado = ""; chatContatoSelecionado = ""; atualizarBadgeChat();
+  chatInicioSessao = Date.now(); chatMensagens = []; chatNaoLidas = 0; chatMonitorSelecionado = ""; chatContatoSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; atualizarBadgeChat();
   sessionStorage.setItem("teleflow_op_session", JSON.stringify(operadorSessao));
 
   if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
@@ -1256,7 +1306,7 @@ window.limparSessaoESairMock = function () {
   if (operadorSessao) window.removerItem("operadores_online", operadorSessao.id);
   sessionStorage.removeItem("teleflow_op_session");
   operadorSessao = null;
-  chatMensagens = []; chatNaoLidas = 0; chatContatoSelecionado = ""; window.alternarChat(false); atualizarBadgeChat();
+  chatMensagens = []; chatNaoLidas = 0; chatContatoSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; window.alternarChat(false); atualizarBadgeChat();
   document.getElementById("form-identificacao").style.display = "block";
   document.getElementById("area-operador").style.display      = "none";
   const nome = document.getElementById("op-nome"); if (nome) nome.value = "";
@@ -1665,7 +1715,7 @@ window.renderizarQuadroMonitor = function () {
             <div class="mural-card-labels"><span class="notif-pill notif-pill-${tipo}">${monitor ? "MONITORIA" : tipo.toUpperCase()}</span></div>
             <div class="mural-card-date">${new Date(a.timestamp || Date.now()).toLocaleString("pt-BR")}${a.criadoPor ? ` · ${escapeHtml(a.criadoPor)}` : a.autor ? ` · ${escapeHtml(a.autor)}` : ""}</div>
             <strong class="mural-card-title">${escapeHtml(a.titulo || "Comunicado")}</strong>
-            <div class="notif-item-preview">${nl2br(a.mensagem || "")}</div>
+            <div class="notif-item-preview">${monitor ? htmlMensagemAviso(a.mensagem || "") : nl2br(a.mensagem || "")}</div>
             <div class="mural-card-actions">
               <span class="mural-drag-hint"><i class="fa-solid fa-grip-vertical"></i> Arraste para mover</span>
               ${monitor
@@ -1751,8 +1801,8 @@ function renderizarCardMural(n) {
       <strong class="mural-card-title">${escapeHtml(titulo)}</strong>
       <div class="notif-item-body">
         ${expandida
-          ? `<div class="notif-item-full">${nl2br(n.mensagem || "")}</div>`
-          : `<div class="notif-item-preview">${nl2br(n.mensagem || "")}</div>`}
+          ? `<div class="notif-item-full">${n.monitoria ? htmlMensagemAviso(n.mensagem || "") : nl2br(n.mensagem || "")}</div>`
+          : `<div class="notif-item-preview">${n.monitoria ? htmlMensagemAviso(n.mensagem || "") : nl2br(n.mensagem || "")}</div>`}
       </div>
       <div class="mural-card-actions">
         ${!expandida ? '<span class="notif-item-hint">Toque para expandir</span>' : '<span></span>'}
@@ -1812,7 +1862,7 @@ window.loginMonitorMock = function () {
     id: "M-" + nome.toLowerCase() + "-" + sessionId,
     sessionId, nome, status: "Disponível",
   };
-  chatInicioSessao = Date.now(); chatMensagens = []; chatNaoLidas = 0; chatMonitorSelecionado = ""; chatContatoSelecionado = ""; atualizarBadgeChat();
+  chatInicioSessao = Date.now(); chatMensagens = []; chatNaoLidas = 0; chatMonitorSelecionado = ""; chatContatoSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; atualizarBadgeChat();
   sessionStorage.setItem("teleflow_mon_session", JSON.stringify(monitorSessao));
 
   aposFirebaseCarregar(() => {
@@ -1842,7 +1892,7 @@ window.deslogarMonitorMock = function () {
   pararHeartbeat();
   sessionStorage.removeItem("teleflow_mon_session");
   monitorSessao = null;
-  chatMensagens = []; chatNaoLidas = 0; chatContatoSelecionado = ""; window.alternarChat(false); atualizarBadgeChat();
+  chatMensagens = []; chatNaoLidas = 0; chatContatoSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; window.alternarChat(false); atualizarBadgeChat();
   window.irPara("tela-login");
 };
 
