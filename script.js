@@ -111,6 +111,13 @@ const controleTamanhoAntigo = { alertas: 0, notif: 0 };
 let arquivoAberto = false;
 let idCasoModalAberto = null;
 let heartbeatTimer = null;
+let chatListenerIniciado = false;
+let chatAberto = false;
+let chatInicioSessao = Date.now();
+let chatMensagens = [];
+let chatNaoLidas = 0;
+let chatMonitorSelecionado = "";
+let chatContatoSelecionado = "";
 
 // Fila de chamados do RH ainda não exibidos/confirmados pelo operador nesta aba.
 const avisosRHJaNotificados = new Set();
@@ -153,6 +160,37 @@ function agendarRender() {
 // --------------------------------------------------------------------------
 window.inicializarSincronismoFirebase = function () {
   if (!window.fbDB) return;
+
+  if (!chatListenerIniciado && window.fbOnChildAdded) {
+    chatListenerIniciado = true;
+    const chatRef = window.fbQuery(
+      window.fbRef(window.fbDB, "teleflow_sandbox/chat_temporario"),
+      window.fbOrderByChild("timestamp"),
+      window.fbLimitToLast(80)
+    );
+    window.fbOnChildAdded(chatRef, (snap) => {
+      const msg = snap.val();
+      if (!msg || !msg.id || !msg.timestamp) return;
+      const sessao = operadorSessao || monitorSessao;
+      const destinoAtual = operadorSessao ? "operadores" : (monitorSessao ? "monitores" : "");
+      const mensagemParaMim = msg.destino === "monitores"
+        ? Boolean(monitorSessao && (!msg.destinatarioNome || msg.destinatarioNome === monitorSessao.nome))
+        : msg.destino === "operadores"
+          ? Boolean(operadorSessao && (!msg.destinatarioNome || msg.destinatarioNome === operadorSessao.nome))
+          : false;
+      if (msg.timestamp < chatInicioSessao - 2000 || !sessao || msg.destino !== destinoAtual || !mensagemParaMim) return;
+      if (chatMensagens.some(m => m.id === msg.id)) return;
+      chatMensagens.push(msg);
+      chatMensagens = chatMensagens.slice(-80);
+      if (!chatAberto && msg.autorId !== sessao.id) {
+        chatNaoLidas++;
+        atualizarBadgeChat();
+        window.lancarToast(`Nova mensagem de ${msg.autor}.`, "info");
+      }
+      renderizarChat();
+      setTimeout(() => { try { window.fbRemove(snap.ref); } catch (e) {} }, 30_000);
+    });
+  }
 
   // ---------- CASOS: listeners por filho + limite ----------
   const casosRef = window.fbQuery(
@@ -394,6 +432,136 @@ window.lancarToast = function (mensagem, tipo = "info") {
   container.appendChild(toast);
   requestAnimationFrame(() => toast.classList.add("show"));
   setTimeout(() => { toast.classList.remove("show"); setTimeout(() => toast.remove(), 300); }, 4500);
+};
+
+function atualizarBadgeChat() {
+  ["chat-badge-operador", "chat-badge-monitor"].forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = chatNaoLidas;
+    el.hidden = chatNaoLidas === 0;
+  });
+}
+
+function renderizarChat() {
+  const box = document.getElementById("chat-messages");
+  if (!box) return;
+  const mensagensDaConversa = chatMensagens.filter(m =>
+    !chatContatoSelecionado || m.autor === chatContatoSelecionado || m.destinatarioNome === chatContatoSelecionado
+  );
+  if (!chatContatoSelecionado) {
+    box.innerHTML = `<div class="chat-empty"><i class="fa-regular fa-comments"></i><span>Selecione um contato para iniciar.</span></div>`;
+    return;
+  }
+  if (!mensagensDaConversa.length) {
+    box.innerHTML = `<div class="chat-empty"><i class="fa-regular fa-comment-dots"></i><span>Nenhuma mensagem nesta conversa.</span></div>`;
+    return;
+  }
+  const sessao = operadorSessao || monitorSessao;
+  box.innerHTML = mensagensDaConversa.map(m => {
+    const minha = m.autorId === sessao?.id;
+    return `<article class="chat-message ${minha ? "mine" : ""}">
+      <div class="chat-message-meta"><strong>${escapeHtml(m.autor)}</strong><span>${new Date(m.timestamp).toLocaleTimeString("pt-BR", {hour:"2-digit", minute:"2-digit"})}</span></div>
+      <div class="chat-message-text">${escapeHtml(m.texto)}</div>
+    </article>`;
+  }).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderizarContatosChat() {
+  const box = document.getElementById("chat-contacts");
+  if (!box) return;
+  const contatos = operadorSessao
+    ? getMonitoresAtivosUnicos().map(m => ({ nome: m.nome, detalhe: m.status || "Disponível" }))
+    : getOperadoresAtivosUnicos().map(o => ({ nome: o.nome, detalhe: `PA ${o.pa}` }));
+  if (!contatos.length) {
+    box.innerHTML = `<div class="chat-contacts-empty"><i class="fa-solid fa-user-slash"></i><span>Nenhum contato online.</span></div>`;
+    return;
+  }
+  box.innerHTML = `<div class="chat-contacts-title">${operadorSessao ? "Monitores disponíveis" : "Operadores online"}</div>` + contatos.map(c => `
+    <button type="button" class="chat-contact ${c.nome === chatContatoSelecionado ? "active" : ""}" data-chat-contato="${escapeHtml(c.nome)}">
+      <span class="chat-avatar">${escapeHtml(c.nome.charAt(0).toUpperCase())}</span>
+      <span class="chat-contact-copy"><strong>${escapeHtml(c.nome)}</strong><small><i class="fa-solid fa-circle"></i> ${escapeHtml(c.detalhe)}</small></span>
+    </button>`).join("");
+  box.querySelectorAll("[data-chat-contato]").forEach(el => {
+    el.addEventListener("click", () => window.selecionarContatoChat(el.dataset.chatContato));
+  });
+  if (chatContatoSelecionado && !contatos.some(c => c.nome === chatContatoSelecionado)) {
+    chatContatoSelecionado = "";
+    voltarContatosChat();
+  }
+}
+
+window.selecionarContatoChat = function (nome) {
+  chatContatoSelecionado = nome || "";
+  const input = document.getElementById("chat-input");
+  const submit = document.querySelector(".chat-compose button[type='submit']");
+  const titulo = document.getElementById("chat-contact-title");
+  const status = document.getElementById("chat-contact-status");
+  if (input) { input.disabled = !chatContatoSelecionado; input.placeholder = chatContatoSelecionado ? `Mensagem para ${chatContatoSelecionado}...` : "Digite uma mensagem..."; }
+  if (submit) submit.disabled = !chatContatoSelecionado;
+  if (titulo) titulo.textContent = chatContatoSelecionado || "Selecione um contato";
+  if (status) status.innerHTML = chatContatoSelecionado ? '<i class="fa-solid fa-circle"></i> disponível agora' : "Equipe online";
+  document.getElementById("chat-widget")?.classList.toggle("conversa-aberta", Boolean(chatContatoSelecionado));
+  renderizarContatosChat();
+  renderizarChat();
+  if (chatContatoSelecionado) input?.focus();
+};
+
+window.voltarContatosChat = function () {
+  chatContatoSelecionado = "";
+  document.getElementById("chat-widget")?.classList.remove("conversa-aberta");
+  const input = document.getElementById("chat-input");
+  const submit = document.querySelector(".chat-compose button[type='submit']");
+  if (input) input.disabled = true;
+  if (submit) submit.disabled = true;
+  const titulo = document.getElementById("chat-contact-title");
+  const status = document.getElementById("chat-contact-status");
+  if (titulo) titulo.textContent = "Selecione um contato";
+  if (status) status.textContent = "Equipe online";
+  renderizarContatosChat();
+  renderizarChat();
+}
+
+window.alternarChat = function (forcar) {
+  const widget = document.getElementById("chat-widget");
+  if (!widget) return;
+  chatAberto = typeof forcar === "boolean" ? forcar : !chatAberto;
+  widget.hidden = !chatAberto;
+  const status = document.getElementById("chat-status");
+  if (status) status.textContent = chatContatoSelecionado ? `Conversa com ${chatContatoSelecionado}` : "Escolha um contato para conversar";
+  renderizarContatosChat();
+  if (chatAberto) {
+    chatNaoLidas = 0;
+    atualizarBadgeChat();
+    renderizarChat();
+    if (chatContatoSelecionado) document.getElementById("chat-input")?.focus();
+  }
+};
+
+window.enviarMensagemChat = function (event) {
+  event?.preventDefault();
+  const sessao = operadorSessao || monitorSessao;
+  const input = document.getElementById("chat-input");
+  const texto = input?.value.trim();
+  if (!sessao || !texto || !window.fbPush || !_podeEscrever()) return;
+  const destinatarioNome = chatContatoSelecionado;
+  if (!destinatarioNome) {
+    window.lancarToast("Selecione um contato para enviar a mensagem.", "warning");
+    return;
+  }
+  const msg = {
+    id: "chat_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
+    autorId: sessao.id, autor: sessao.nome, papel: operadorSessao ? "operador" : "monitor",
+    destino: operadorSessao ? "monitores" : "operadores", destinatarioNome, texto, timestamp: Date.now(),
+  };
+  const destino = window.fbPush(window.fbRef(window.fbDB, "teleflow_sandbox/chat_temporario"));
+  window.fbSet(destino, msg);
+  chatMensagens.push(msg);
+  chatMensagens = chatMensagens.slice(-80);
+  input.value = "";
+  renderizarChat();
+  setTimeout(() => window.fbRemove(destino), 30_000);
 };
 
 window.lancarNotificacaoVisualRH = function (texto) {
@@ -1067,6 +1235,7 @@ window.iniciarSessaoOperadorMock = function () {
     id: "op_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
     nome, pa: parseInt(pa, 10),
   };
+  chatInicioSessao = Date.now(); chatMensagens = []; chatNaoLidas = 0; chatMonitorSelecionado = ""; chatContatoSelecionado = ""; atualizarBadgeChat();
   sessionStorage.setItem("teleflow_op_session", JSON.stringify(operadorSessao));
 
   if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
@@ -1079,6 +1248,7 @@ window.iniciarSessaoOperadorMock = function () {
   iniciarHeartbeat();
   window.lancarToast(`Bem-vindo, ${nome}! Conectado à fila.`, "success");
   window.renderizarTudo();
+  window.alternarChat(true);
 };
 
 window.limparSessaoESairMock = function () {
@@ -1086,6 +1256,7 @@ window.limparSessaoESairMock = function () {
   if (operadorSessao) window.removerItem("operadores_online", operadorSessao.id);
   sessionStorage.removeItem("teleflow_op_session");
   operadorSessao = null;
+  chatMensagens = []; chatNaoLidas = 0; chatContatoSelecionado = ""; window.alternarChat(false); atualizarBadgeChat();
   document.getElementById("form-identificacao").style.display = "block";
   document.getElementById("area-operador").style.display      = "none";
   const nome = document.getElementById("op-nome"); if (nome) nome.value = "";
@@ -1641,6 +1812,7 @@ window.loginMonitorMock = function () {
     id: "M-" + nome.toLowerCase() + "-" + sessionId,
     sessionId, nome, status: "Disponível",
   };
+  chatInicioSessao = Date.now(); chatMensagens = []; chatNaoLidas = 0; chatMonitorSelecionado = ""; chatContatoSelecionado = ""; atualizarBadgeChat();
   sessionStorage.setItem("teleflow_mon_session", JSON.stringify(monitorSessao));
 
   aposFirebaseCarregar(() => {
@@ -1659,6 +1831,7 @@ window.loginMonitorMock = function () {
   window.irPara("tela-monitor");
   window.lancarToast(`Console inicializado para ${nome}.`, "success");
   iniciarHeartbeat();
+  window.alternarChat(true);
 };
 
 window.deslogarMonitorMock = function () {
@@ -1669,6 +1842,7 @@ window.deslogarMonitorMock = function () {
   pararHeartbeat();
   sessionStorage.removeItem("teleflow_mon_session");
   monitorSessao = null;
+  chatMensagens = []; chatNaoLidas = 0; chatContatoSelecionado = ""; window.alternarChat(false); atualizarBadgeChat();
   window.irPara("tela-login");
 };
 
@@ -2097,6 +2271,7 @@ window.atualizarApenasTempoEStatusModal = function () {
 // --------------------------------------------------------------------------
 window.renderizarTudo = function () {
   window.atualizarSelectsCategoriaMural();
+  renderizarContatosChat();
   if (monitorSessao && document.getElementById("tela-mural-monitor")?.classList.contains("active")) {
     window.renderizarQuadroMonitor();
   }
@@ -2575,6 +2750,7 @@ window.addEventListener("DOMContentLoaded", () => {
     document.getElementById("area-operador").style.display = "block";
     iniciarHeartbeat();
     window.irPara("tela-operador");
+    window.alternarChat(true);
   }
 
   if (monitorSessao) {
@@ -2593,6 +2769,7 @@ window.addEventListener("DOMContentLoaded", () => {
     });
     iniciarHeartbeat();
     window.irPara("tela-monitor");
+    window.alternarChat(true);
   }
 
   if (adminSessao) window.irPara("tela-admin");
