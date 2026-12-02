@@ -38,6 +38,41 @@
   <!-- Container de notificações -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
+  <!-- Chat efêmero entre operadores e monitores: não possui histórico local. -->
+  <section id="chat-widget" class="chat-widget" aria-label="Chat entre operadores e monitores" hidden>
+    <header class="chat-header">
+      <div>
+        <strong><i class="fa-solid fa-comments"></i> Mensagens</strong>
+        <span id="chat-status">Escolha um contato para conversar</span>
+      </div>
+      <button type="button" class="chat-close" onclick="alternarChat(false)" aria-label="Fechar chat">
+        <i class="fa-solid fa-xmark"></i>
+      </button>
+    </header>
+    <div class="chat-layout">
+      <aside id="chat-contacts" class="chat-contacts" aria-label="Contatos disponíveis"></aside>
+      <section id="chat-conversation" class="chat-conversation" aria-label="Conversa">
+        <div class="chat-conversation-topbar">
+          <button type="button" id="chat-back-contacts" class="chat-back-contacts" onclick="voltarContatosChat()" aria-label="Voltar para contatos">
+            <i class="fa-solid fa-arrow-left"></i>
+          </button>
+          <div>
+            <strong id="chat-contact-title">Selecione um contato</strong>
+            <span id="chat-contact-status">Equipe online</span>
+          </div>
+        </div>
+        <div id="chat-messages" class="chat-messages" aria-live="polite">
+          <div class="chat-empty"><i class="fa-regular fa-comment-dots"></i><span>Selecione um contato para iniciar.</span></div>
+        </div>
+        <form class="chat-compose" onsubmit="enviarMensagemChat(event)">
+          <input id="chat-input" type="text" maxlength="500" autocomplete="off" placeholder="Digite uma mensagem..." aria-label="Mensagem do chat" disabled>
+          <button type="submit" aria-label="Enviar mensagem" disabled><i class="fa-solid fa-paper-plane"></i></button>
+        </form>
+        <small class="chat-disclaimer">Mensagens temporárias: não ficam salvas nem reaparecem após recarregar.</small>
+      </section>
+    </div>
+  </section>
+
   <!-- Modal de detalhe do chamado -->
   <div id="modal-detalhe-caso" class="modal-overlay" role="dialog" aria-modal="true">
     <div class="modal-card">
@@ -608,6 +643,9 @@
             <span>Mural de Avisos</span>
             <span id="bell-badge" class="bell-badge" style="display:none;">0</span>
           </button>
+          <button class="btn-bell chat-open-button" onclick="alternarChat()" title="Abrir chat com a monitoria">
+            <i class="fa-solid fa-comments"></i><span>Chat</span><span id="chat-badge-operador" class="bell-badge" hidden>0</span>
+          </button>
           <button onclick="limparSessaoESairMock()" class="btn-back" style="margin:0;">
             <i class="fa-solid fa-right-from-bracket"></i> Logoff
           </button>
@@ -740,6 +778,9 @@
         </button>
         <button onclick="abrirModalEnviarAvisoMonitor()" class="btn-secondary" style="margin:0;">
           <i class="fa-solid fa-bullhorn"></i> Mural de Avisos
+        </button>
+        <button onclick="alternarChat()" class="btn-secondary chat-open-button" style="margin:0; position:relative;">
+          <i class="fa-solid fa-comments"></i> Chat <span id="chat-badge-monitor" class="bell-badge" hidden>0</span>
         </button>
         <button onclick="deslogarMonitorMock()" class="btn-back" style="margin:0;">
           <i class="fa-solid fa-right-from-bracket"></i> Desconectar
@@ -902,7 +943,7 @@
     import {
       getDatabase, ref, set, remove, onValue, onChildAdded, onChildChanged,
       onChildRemoved, onDisconnect, update, query, orderByChild, limitToLast,
-      get, startAt
+      get, startAt, push
     } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-database.js";
 
     const firebaseConfig = {
@@ -934,6 +975,7 @@
     window.fbLimitToLast = limitToLast;
     window.fbGet = get;
     window.fbStartAt = startAt;
+    window.fbPush = push;
 
     if (typeof window.inicializarSincronismoFirebase === "function") {
       window.inicializarSincronismoFirebase();
