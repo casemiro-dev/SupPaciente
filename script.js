@@ -128,6 +128,7 @@ const CHAVE_NOTIF_LIDAS    = "teleflow_notif_dismissed";
 const CHAVE_AVISOS_MONITOR_LIDOS = "teleflow_avisos_mon_lidos";
 const CHAVE_MURAL_VISUALIZACAO = "teleflow_mural_view";
 const CASOS_LIMITE         = 300; // máximo de casos baixados (mais recentes)
+const CHAT_RETENCAO_MS     = 120_000; // mantém a mensagem temporária por 2 min para permitir entrega
 const COLUNAS_MURAL_PADRAO = [
   { id: "problemas_ativos", nome: "Problemas ativos", ordem: 0 },
   { id: "problemas_finalizados", nome: "Problemas finalizados", ordem: 1 },
@@ -227,7 +228,7 @@ window.inicializarSincronismoFirebase = function () {
       }
       renderizarContatosChat();
       renderizarChat();
-      setTimeout(() => { try { window.fbRemove(snap.ref); } catch (e) {} }, 30_000);
+      setTimeout(() => { try { window.fbRemove(snap.ref); } catch (e) {} }, CHAT_RETENCAO_MS);
     });
   }
 
@@ -536,7 +537,7 @@ function renderizarContatosChat() {
 window.selecionarContatoChat = function (nome) {
   chatContatoSelecionado = nome || "";
   if (chatContatoSelecionado && chatNaoLidasPorContato[chatContatoSelecionado]) {
-    chatNaoLidas -= chatNaoLidasPorContato[chatContatoSelecionado];
+    chatNaoLidas = Math.max(0, chatNaoLidas - chatNaoLidasPorContato[chatContatoSelecionado]);
     delete chatNaoLidasPorContato[chatContatoSelecionado];
     atualizarBadgeChat();
   }
@@ -578,8 +579,6 @@ window.alternarChat = function (forcar) {
   if (status) status.textContent = chatContatoSelecionado ? `Conversa com ${chatContatoSelecionado}` : "Escolha um contato para conversar";
   renderizarContatosChat();
   if (chatAberto) {
-    chatNaoLidas = 0;
-    atualizarBadgeChat();
     renderizarChat();
     if (chatContatoSelecionado) document.getElementById("chat-input")?.focus();
   }
@@ -609,7 +608,7 @@ window.enviarMensagemChat = function (event) {
   input.value = "";
   renderizarContatosChat();
   renderizarChat();
-  setTimeout(() => window.fbRemove(destino), 30_000);
+  setTimeout(() => window.fbRemove(destino), CHAT_RETENCAO_MS);
 };
 
 window.lancarNotificacaoVisualRH = function (texto) {
@@ -2340,8 +2339,11 @@ window.renderizarTudo = function () {
         const indisp = m.status !== "Disponível";
         return `
           <div class="monitor-status-card ${indisp ? 'np' : 'disp'}">
-            <strong>${escapeHtml(m.nome)}${indisp ? ' (Indisponível)' : ''}</strong>
-            <span>${indisp ? 'Indisponível' : 'Disponível'}</span>
+            <span class="person-avatar" aria-hidden="true">${escapeHtml((m.nome || "?").charAt(0).toUpperCase())}</span>
+            <span class="monitor-status-copy">
+              <strong>${escapeHtml(m.nome)}${indisp ? ' (Indisponível)' : ''}</strong>
+              <span><i class="fa-solid fa-circle"></i> ${indisp ? 'Indisponível' : 'Disponível'}</span>
+            </span>
           </div>`;
       }).join("");
     }
@@ -2568,10 +2570,13 @@ function renderizarOperadoresOnlineRH() {
     return;
   }
   cont.innerHTML = ativos.map(o => `
-    <div class="monitor-status-card clickable${Number(o.pa) === Number(operadorSelecionadoRHPa) ? ' selecionado' : ''}" data-pa="${escapeHtml(o.pa)}" data-nome="${escapeHtml(o.nome)}" onclick="preencherChamadoRHComOperador(this)">
-      <strong>${escapeHtml(o.nome)}</strong>
-      <span>PA ${escapeHtml(o.pa)}</span>
-    </div>`).join("");
+      <div class="monitor-status-card clickable${Number(o.pa) === Number(operadorSelecionadoRHPa) ? ' selecionado' : ''}" data-pa="${escapeHtml(o.pa)}" data-nome="${escapeHtml(o.nome)}" onclick="preencherChamadoRHComOperador(this)">
+      <span class="person-avatar" aria-hidden="true">${escapeHtml((o.nome || "?").charAt(0).toUpperCase())}</span>
+      <span class="monitor-status-copy">
+        <strong>${escapeHtml(o.nome)}</strong>
+        <span><i class="fa-solid fa-circle"></i> PA ${escapeHtml(o.pa)}</span>
+      </span>
+      </div>`).join("");
 }
 
 window.preencherChamadoRHComOperador = function (el) {
