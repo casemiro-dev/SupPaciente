@@ -293,25 +293,28 @@ button:focus-visible { outline: 3px solid var(--primary-ring); outline-offset: 2
   padding: 10px 14px;
   background: var(--surface);
   border: 1.5px solid var(--border);
-  border-left: 4px solid var(--border-strong);
+  border-left: 0;
   border-radius: var(--radius-sm);
   font-size: 0.86rem; font-weight: 500;
   color: var(--text-soft);
-  display: flex; flex-direction: column; gap: 2px;
+  display: grid; grid-template-columns: 34px minmax(0, 1fr); align-items: center; gap: 10px;
+  min-height: 58px;
 }
-.monitor-status-card strong { color: var(--text); font-weight: 600; }
-.monitor-status-card span { font-size: 0.75rem; color: var(--text-muted); }
+.monitor-status-card strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 600; line-height: 1.25; }
+.monitor-status-card > span:not(.person-avatar) { min-width: 0; }
+.monitor-status-copy { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.monitor-status-copy > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; color: var(--text-muted); line-height: 1.2; }
+.monitor-status-copy > span i { color: var(--success); font-size: 0.5rem; vertical-align: 1px; }
+.person-avatar { width: 34px; height: 34px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary); color: #fff; font-size: 0.95rem; font-weight: 700; line-height: 1; }
 .monitor-status-card.disp {
-  border-left-color: var(--success);
   background: var(--success-soft);
 }
 .monitor-status-card.disp strong { color: var(--success-hover); }
 .monitor-status-card.np {
-  border-left-color: var(--danger);
   background: var(--danger-soft);
 }
 .monitor-status-card.np strong { color: var(--danger); }
-.monitor-status-card.np span { color: var(--danger); }
+.monitor-status-card.np .monitor-status-copy > span { color: var(--danger); }
 .monitor-status-card.clickable {
   cursor: pointer;
   border-left-color: var(--warning);
@@ -748,12 +751,12 @@ button:focus-visible { outline: 3px solid var(--primary-ring); outline-offset: 2
 .chat-layout { min-height: 0; flex: 1; display: flex; }
 .chat-contacts { width: 215px; flex: 0 0 215px; overflow-y: auto; background: var(--surface); border-right: 1px solid var(--border); }
 .chat-contacts-title { padding: 13px 14px 8px; color: var(--text-muted); font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
-.chat-contact { width: 100%; display: flex; align-items: center; gap: 9px; padding: 11px 12px; background: transparent; color: var(--text); border: 0; border-bottom: 1px solid var(--border); border-radius: 0; text-align: left; }
+.chat-contact { width: 100%; min-height: 60px; display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: transparent; color: var(--text); border: 0 !important; border-bottom: 1px solid var(--border) !important; border-radius: 0; text-align: left; }
 .chat-contact:hover, .chat-contact.active { background: var(--primary-soft); color: var(--text); box-shadow: none; }
 .chat-avatar { width: 34px; height: 34px; flex: 0 0 34px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary); color: #fff; font-weight: 700; }
-.chat-contact-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.chat-contact-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
 .chat-contact-copy strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .82rem; }
-.chat-contact-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: .68rem; }
+.chat-contact-copy small { display: flex; align-items: center; gap: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-muted); font-size: .68rem; }
 .chat-contact-copy small i { color: var(--success); font-size: .52rem; }
 .chat-contact-unread { min-width: 20px; height: 20px; margin-left: auto; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--danger); color: #fff; font-size: .64rem; font-weight: 800; line-height: 1; }
 .chat-contacts-empty { padding: 32px 16px; display: flex; flex-direction: column; align-items: center; gap: 9px; color: var(--text-muted); font-size: .78rem; text-align: center; }
