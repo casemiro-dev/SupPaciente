@@ -147,13 +147,22 @@ let arquivoAberto = false;
 let idCasoModalAberto = null;
 let heartbeatTimer = null;
 let chatListenerIniciado = false;
+let chatTypingListenerIniciado = false;
 let chatAberto = false;
 let chatInicioSessao = Date.now();
 let chatMensagens = [];
 let chatNaoLidas = 0;
 let chatMonitorSelecionado = "";
 let chatContatoSelecionado = "";
+let chatContatoNomeSelecionado = "";
 let chatNaoLidasPorContato = {};
+let chatAudioContext = null;
+let chatDigitandoRemoto = [];
+let chatDigitandoRef = null;
+let chatDigitandoTimeout = null;
+let chatDigitandoPublicacaoTimer = null;
+let chatDigitandoExpiracaoTimer = null;
+let chatDigitandoSessaoDisconnectId = "";
 let chatUltimaAtividadePorContato = {};
 
 // Fila de chamados do RH ainda não exibidos/confirmados pelo operador nesta aba.
@@ -198,6 +207,15 @@ function agendarRender() {
 window.inicializarSincronismoFirebase = function () {
   if (!window.fbDB) return;
 
+  if (!chatTypingListenerIniciado && window.fbOnValue) {
+    chatTypingListenerIniciado = true;
+    window.fbOnValue(window.fbRef(window.fbDB, "teleflow_sandbox/chat_digitando"), (snap) => {
+      const registros = snap.val() || {};
+      chatDigitandoRemoto = Object.values(registros).filter(item => item && item.autorId && item.destinatarioId && item.timestamp);
+      renderizarStatusDigitandoChat();
+    });
+  }
+
   if (!chatListenerIniciado && window.fbOnChildAdded) {
     chatListenerIniciado = true;
     const chatRef = window.fbQuery(
@@ -210,19 +228,26 @@ window.inicializarSincronismoFirebase = function () {
       if (!msg || !msg.id || !msg.timestamp) return;
       const sessao = operadorSessao || monitorSessao;
       const destinoAtual = operadorSessao ? "operadores" : (monitorSessao ? "monitores" : "");
+      const identidadeAtual = obterIdentidadeChat(sessao, operadorSessao ? "operador" : "monitor");
       const mensagemParaMim = msg.destino === "monitores"
-        ? Boolean(monitorSessao && (!msg.destinatarioNome || msg.destinatarioNome === monitorSessao.nome))
+        ? Boolean(monitorSessao && (msg.destinatarioId
+          ? msg.destinatarioId === identidadeAtual
+          : (!msg.destinatarioNome || msg.destinatarioNome === monitorSessao.nome)))
         : msg.destino === "operadores"
-          ? Boolean(operadorSessao && (!msg.destinatarioNome || msg.destinatarioNome === operadorSessao.nome))
+          ? Boolean(operadorSessao && (msg.destinatarioId
+            ? msg.destinatarioId === identidadeAtual
+            : (!msg.destinatarioNome || msg.destinatarioNome === operadorSessao.nome)))
           : false;
       if (msg.timestamp < chatInicioSessao - 2000 || !sessao || msg.destino !== destinoAtual || !mensagemParaMim) return;
       if (chatMensagens.some(m => m.id === msg.id)) return;
       chatMensagens.push(msg);
       chatMensagens = chatMensagens.slice(-80);
-      chatUltimaAtividadePorContato[msg.autor] = msg.timestamp;
-      if (msg.autorId !== sessao.id && chatContatoSelecionado !== msg.autor) {
+      const identidadeAutor = msg.autorId || msg.autor;
+      chatUltimaAtividadePorContato[identidadeAutor] = msg.timestamp;
+      if (identidadeAutor !== identidadeAtual) notificarNovaMensagemChat(msg);
+      if (identidadeAutor !== identidadeAtual && chatContatoSelecionado !== identidadeAutor && chatContatoNomeSelecionado !== msg.autor) {
         chatNaoLidas++;
-        chatNaoLidasPorContato[msg.autor] = (chatNaoLidasPorContato[msg.autor] || 0) + 1;
+        chatNaoLidasPorContato[identidadeAutor] = (chatNaoLidasPorContato[identidadeAutor] || 0) + 1;
         atualizarBadgeChat();
         window.lancarToast(`Nova mensagem de ${msg.autor}.`, "info");
       }
@@ -483,11 +508,162 @@ function atualizarBadgeChat() {
   });
 }
 
+// IDs lógicos independem do nome de exibição e da sessão/aba conectada.
+function obterIdentidadeChat(sessao, papel) {
+  if (!sessao) return "";
+  if (papel === "operador") return `operador:pa:${Number(sessao.pa)}`;
+  const nome = String(sessao.nome || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
+  return `monitor:${nome}`;
+}
+
+function obterContatosChat() {
+  return operadorSessao
+    ? getMonitoresAtivosUnicos().map(m => ({ id: m.chatId, nome: m.nome, detalhe: m.status || "Disponível" }))
+    : getOperadoresAtivosUnicos().map(o => ({ id: obterIdentidadeChat(o, "operador"), nome: o.nome, detalhe: `PA ${o.pa}` }));
+}
+
+function normalizarBuscaChat(valor) {
+  return String(valor || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").trim();
+}
+
+function solicitarPermissaoNotificacoes() {
+  if (!("Notification" in window) || Notification.permission !== "default") return;
+  try {
+    const pedido = Notification.requestPermission();
+    pedido?.catch(() => {});
+  } catch (e) { /* notificações indisponíveis ou bloqueadas pelo navegador */ }
+}
+
+function prepararAudioChat() {
+  try {
+    const AudioContextDisponivel = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextDisponivel) return;
+    if (!chatAudioContext || chatAudioContext.state === "closed") chatAudioContext = new AudioContextDisponivel();
+    if (chatAudioContext.state === "suspended") chatAudioContext.resume().catch(() => {});
+  } catch (e) { /* áudio indisponível neste dispositivo/navegador */ }
+}
+
+function tocarSomChat() {
+  try {
+    const AudioContextDisponivel = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextDisponivel) return;
+    if (!chatAudioContext || chatAudioContext.state === "closed") chatAudioContext = new AudioContextDisponivel();
+    const emitir = () => {
+      if (!chatAudioContext || chatAudioContext.state !== "running") return;
+      const agora = chatAudioContext.currentTime;
+      const oscilador = chatAudioContext.createOscillator();
+      const volume = chatAudioContext.createGain();
+      oscilador.type = "sine";
+      oscilador.frequency.setValueAtTime(880, agora);
+      oscilador.frequency.setValueAtTime(1175, agora + 0.11);
+      volume.gain.setValueAtTime(0.0001, agora);
+      volume.gain.exponentialRampToValueAtTime(0.16, agora + 0.025);
+      volume.gain.exponentialRampToValueAtTime(0.0001, agora + 0.28);
+      oscilador.connect(volume).connect(chatAudioContext.destination);
+      oscilador.start(agora);
+      oscilador.stop(agora + 0.29);
+    };
+    if (chatAudioContext.state === "suspended") chatAudioContext.resume().then(emitir).catch(() => {});
+    else emitir();
+  } catch (e) { /* áudio indisponível neste dispositivo/navegador */ }
+}
+
+function notificarNovaMensagemChat(msg) {
+  tocarSomChat();
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  try {
+    const notificacao = new Notification(`Nova mensagem de ${msg.autor || "contato"}`, {
+      body: String(msg.texto || "Você recebeu uma nova mensagem.").slice(0, 180),
+      tag: `chat-${msg.id}`,
+      renotify: false,
+    });
+    notificacao.onclick = () => {
+      window.focus();
+      window.alternarChat(true);
+      if (msg.autorId) window.selecionarContatoChat(msg.autorId, msg.autor || "Contato");
+      notificacao.close();
+    };
+  } catch (e) { /* alguns navegadores bloqueiam notificações fora de contexto seguro */ }
+}
+
+
+function renderizarStatusDigitandoChat() {
+  const status = document.getElementById("chat-contact-status");
+  if (!status) return;
+  const sessao = operadorSessao || monitorSessao;
+  const identidadeAtual = obterIdentidadeChat(sessao, operadorSessao ? "operador" : "monitor");
+  const agora = Date.now();
+  const digitando = chatContatoSelecionado && chatDigitandoRemoto
+    .filter(item => item.autorId === chatContatoSelecionado && item.destinatarioId === identidadeAtual && agora - item.timestamp < 4500)
+    .sort((a, b) => b.timestamp - a.timestamp)[0];
+  status.textContent = digitando ? `${digitando.autorNome || chatContatoNomeSelecionado} está digitando...` : (chatContatoSelecionado ? "disponível agora" : "Equipe online");
+  status.classList.toggle("chat-typing", Boolean(digitando));
+  if (chatDigitandoExpiracaoTimer) clearTimeout(chatDigitandoExpiracaoTimer);
+  if (digitando) {
+    chatDigitandoExpiracaoTimer = setTimeout(renderizarStatusDigitandoChat, Math.max(100, 4600 - (agora - digitando.timestamp)));
+  }
+}
+
+function publicarDigitandoChat() {
+  const sessao = operadorSessao || monitorSessao;
+  if (!sessao || !chatContatoSelecionado || !_podeEscrever() || !window.fbRef || !window.fbSet) return;
+  const caminho = window.fbRef(window.fbDB, `teleflow_sandbox/chat_digitando/${sessao.id}`);
+  chatDigitandoRef = caminho;
+  if (chatDigitandoSessaoDisconnectId !== sessao.id && window.fbOnDisconnect) {
+    try {
+      const limpezaDesconexao = window.fbOnDisconnect(caminho).remove();
+      limpezaDesconexao?.catch(() => {});
+      chatDigitandoSessaoDisconnectId = sessao.id;
+    } catch (e) { /* o timeout local ainda limpa o indicador */ }
+  }
+  const gravacao = window.fbSet(caminho, {
+    autorId: obterIdentidadeChat(sessao, operadorSessao ? "operador" : "monitor"),
+    autorNome: sessao.nome,
+    destinatarioId: chatContatoSelecionado,
+    timestamp: Date.now(),
+  });
+  gravacao?.catch(() => {});
+}
+
+function pararDigitandoChat() {
+  if (chatDigitandoTimeout) clearTimeout(chatDigitandoTimeout);
+  if (chatDigitandoPublicacaoTimer) clearTimeout(chatDigitandoPublicacaoTimer);
+  chatDigitandoTimeout = null;
+  chatDigitandoPublicacaoTimer = null;
+  const ref = chatDigitandoRef;
+  chatDigitandoRef = null;
+  if (ref && window.fbRemove) {
+    try {
+      const remocao = window.fbRemove(ref);
+      remocao?.catch(() => {});
+    } catch (e) { /* a expiração por timestamp cobre falhas de remoção */ }
+  }
+}
+
+function atualizarDigitandoChat() {
+  const texto = document.getElementById("chat-input")?.value || "";
+  const sessao = operadorSessao || monitorSessao;
+  if (!sessao || !chatContatoSelecionado || !texto.trim()) {
+    pararDigitandoChat();
+    return;
+  }
+  if (chatDigitandoTimeout) clearTimeout(chatDigitandoTimeout);
+  chatDigitandoTimeout = setTimeout(pararDigitandoChat, 1700);
+  if (!chatDigitandoPublicacaoTimer) {
+    publicarDigitandoChat();
+    chatDigitandoPublicacaoTimer = setTimeout(() => {
+      chatDigitandoPublicacaoTimer = null;
+      if (document.getElementById("chat-input")?.value.trim()) publicarDigitandoChat();
+    }, 700);
+  }
+}
+
 function renderizarChat() {
   const box = document.getElementById("chat-messages");
   if (!box) return;
   const mensagensDaConversa = chatMensagens.filter(m =>
-    !chatContatoSelecionado || m.autor === chatContatoSelecionado || m.destinatarioNome === chatContatoSelecionado
+    !chatContatoSelecionado || m.autorId === chatContatoSelecionado || m.destinatarioId === chatContatoSelecionado ||
+    ((!m.autorId || !m.destinatarioId) && (m.autor === chatContatoNomeSelecionado || m.destinatarioNome === chatContatoNomeSelecionado))
   );
   if (!chatContatoSelecionado) {
     box.innerHTML = `<div class="chat-empty"><i class="fa-regular fa-comments"></i><span>Selecione um contato para iniciar.</span></div>`;
@@ -498,8 +674,9 @@ function renderizarChat() {
     return;
   }
   const sessao = operadorSessao || monitorSessao;
+  const identidadeAtual = obterIdentidadeChat(sessao, operadorSessao ? "operador" : "monitor");
   box.innerHTML = mensagensDaConversa.map(m => {
-    const minha = m.autorId === sessao?.id;
+    const minha = m.autorId === identidadeAtual || (!m.destinatarioId && m.autorId === sessao?.id);
     return `<article class="chat-message ${minha ? "mine" : ""}">
       <div class="chat-message-meta"><strong>${escapeHtml(m.autor)}</strong><span>${new Date(m.timestamp).toLocaleTimeString("pt-BR", {hour:"2-digit", minute:"2-digit"})}</span></div>
       <div class="chat-message-text">${escapeHtml(m.texto)}</div>
@@ -509,33 +686,41 @@ function renderizarChat() {
 }
 
 function renderizarContatosChat() {
-  const box = document.getElementById("chat-contacts");
+  const box = document.getElementById("chat-contact-list");
   if (!box) return;
-  const contatos = operadorSessao
-    ? getMonitoresAtivosUnicos().map(m => ({ nome: m.nome, detalhe: m.status || "Disponível" }))
-    : getOperadoresAtivosUnicos().map(o => ({ nome: o.nome, detalhe: `PA ${o.pa}` }));
+  const contatos = obterContatosChat();
+  if (chatContatoSelecionado && !contatos.some(c => c.id === chatContatoSelecionado)) {
+    chatContatoSelecionado = "";
+    chatContatoNomeSelecionado = "";
+    voltarContatosChat();
+    return;
+  }
   if (!contatos.length) {
     box.innerHTML = `<div class="chat-contacts-empty"><i class="fa-solid fa-user-slash"></i><span>Nenhum contato online.</span></div>`;
     return;
   }
-  contatos.sort((a, b) => (chatUltimaAtividadePorContato[b.nome] || 0) - (chatUltimaAtividadePorContato[a.nome] || 0));
-  box.innerHTML = `<div class="chat-contacts-title">${operadorSessao ? "Monitores disponíveis" : "Operadores online"}</div>` + contatos.map(c => `
-    <button type="button" class="chat-contact ${c.nome === chatContatoSelecionado ? "active" : ""}" data-chat-contato="${escapeHtml(c.nome)}">
+  const termo = normalizarBuscaChat(document.getElementById("chat-contact-search")?.value);
+  const filtrados = contatos.filter(c => !termo || normalizarBuscaChat(`${c.nome} ${c.detalhe}`).includes(termo));
+  if (!filtrados.length) {
+    box.innerHTML = `<div class="chat-contacts-empty"><i class="fa-solid fa-magnifying-glass"></i><span>Nenhum contato corresponde à pesquisa.</span></div>`;
+    return;
+  }
+  filtrados.sort((a, b) => (chatUltimaAtividadePorContato[b.id] || 0) - (chatUltimaAtividadePorContato[a.id] || 0));
+  box.innerHTML = `<div class="chat-contacts-title">${operadorSessao ? "Monitores disponíveis" : "Operadores online"}</div>` + filtrados.map(c => `
+    <button type="button" class="chat-contact ${c.id === chatContatoSelecionado ? "active" : ""}" data-chat-id="${escapeHtml(c.id)}" data-chat-nome="${escapeHtml(c.nome)}">
       <span class="chat-avatar">${escapeHtml(c.nome.charAt(0).toUpperCase())}</span>
       <span class="chat-contact-copy"><strong>${escapeHtml(c.nome)}</strong><small><i class="fa-solid fa-circle"></i> ${escapeHtml(c.detalhe)}</small></span>
-      ${chatNaoLidasPorContato[c.nome] ? `<span class="chat-contact-unread" aria-label="${chatNaoLidasPorContato[c.nome]} mensagem(ns) não lida(s)">${chatNaoLidasPorContato[c.nome] > 99 ? "99+" : chatNaoLidasPorContato[c.nome]}</span>` : ""}
+      ${chatNaoLidasPorContato[c.id] ? `<span class="chat-contact-unread" aria-label="${chatNaoLidasPorContato[c.id]} mensagem(ns) não lida(s)">${chatNaoLidasPorContato[c.id] > 99 ? "99+" : chatNaoLidasPorContato[c.id]}</span>` : ""}
     </button>`).join("");
-  box.querySelectorAll("[data-chat-contato]").forEach(el => {
-    el.addEventListener("click", () => window.selecionarContatoChat(el.dataset.chatContato));
+  box.querySelectorAll("[data-chat-id]").forEach(el => {
+    el.addEventListener("click", () => window.selecionarContatoChat(el.dataset.chatId, el.dataset.chatNome));
   });
-  if (chatContatoSelecionado && !contatos.some(c => c.nome === chatContatoSelecionado)) {
-    chatContatoSelecionado = "";
-    voltarContatosChat();
-  }
 }
 
-window.selecionarContatoChat = function (nome) {
-  chatContatoSelecionado = nome || "";
+window.selecionarContatoChat = function (id, nome) {
+  pararDigitandoChat();
+  chatContatoSelecionado = id || "";
+  chatContatoNomeSelecionado = nome || "";
   if (chatContatoSelecionado && chatNaoLidasPorContato[chatContatoSelecionado]) {
     chatNaoLidas = Math.max(0, chatNaoLidas - chatNaoLidasPorContato[chatContatoSelecionado]);
     delete chatNaoLidasPorContato[chatContatoSelecionado];
@@ -545,10 +730,10 @@ window.selecionarContatoChat = function (nome) {
   const submit = document.querySelector(".chat-compose button[type='submit']");
   const titulo = document.getElementById("chat-contact-title");
   const status = document.getElementById("chat-contact-status");
-  if (input) { input.disabled = !chatContatoSelecionado; input.placeholder = chatContatoSelecionado ? `Mensagem para ${chatContatoSelecionado}...` : "Digite uma mensagem..."; }
+  if (input) { input.disabled = !chatContatoSelecionado; input.placeholder = chatContatoSelecionado ? `Mensagem para ${chatContatoNomeSelecionado}...` : "Digite uma mensagem..."; }
   if (submit) submit.disabled = !chatContatoSelecionado;
-  if (titulo) titulo.textContent = chatContatoSelecionado || "Selecione um contato";
-  if (status) status.innerHTML = chatContatoSelecionado ? '<i class="fa-solid fa-circle"></i> disponível agora' : "Equipe online";
+  if (titulo) titulo.textContent = chatContatoNomeSelecionado || "Selecione um contato";
+  if (status) renderizarStatusDigitandoChat();
   document.getElementById("chat-widget")?.classList.toggle("conversa-aberta", Boolean(chatContatoSelecionado));
   renderizarContatosChat();
   renderizarChat();
@@ -556,7 +741,9 @@ window.selecionarContatoChat = function (nome) {
 };
 
 window.voltarContatosChat = function () {
+  pararDigitandoChat();
   chatContatoSelecionado = "";
+  chatContatoNomeSelecionado = "";
   document.getElementById("chat-widget")?.classList.remove("conversa-aberta");
   const input = document.getElementById("chat-input");
   const submit = document.querySelector(".chat-compose button[type='submit']");
@@ -566,6 +753,7 @@ window.voltarContatosChat = function () {
   const status = document.getElementById("chat-contact-status");
   if (titulo) titulo.textContent = "Selecione um contato";
   if (status) status.textContent = "Equipe online";
+  status?.classList.remove("chat-typing");
   renderizarContatosChat();
   renderizarChat();
 }
@@ -574,9 +762,10 @@ window.alternarChat = function (forcar) {
   const widget = document.getElementById("chat-widget");
   if (!widget) return;
   chatAberto = typeof forcar === "boolean" ? forcar : !chatAberto;
+  if (!chatAberto) pararDigitandoChat();
   widget.hidden = !chatAberto;
   const status = document.getElementById("chat-status");
-  if (status) status.textContent = chatContatoSelecionado ? `Conversa com ${chatContatoSelecionado}` : "Escolha um contato para conversar";
+  if (status) status.textContent = chatContatoSelecionado ? `Conversa com ${chatContatoNomeSelecionado}` : "Escolha um contato para conversar";
   renderizarContatosChat();
   if (chatAberto) {
     renderizarChat();
@@ -590,24 +779,28 @@ window.enviarMensagemChat = function (event) {
   const input = document.getElementById("chat-input");
   const texto = input?.value.trim();
   if (!sessao || !texto || !window.fbPush || !_podeEscrever()) return;
-  const destinatarioNome = chatContatoSelecionado;
-  if (!destinatarioNome) {
+  pararDigitandoChat();
+  const contato = obterContatosChat().find(c => c.id === chatContatoSelecionado);
+  if (!contato) {
     window.lancarToast("Selecione um contato para enviar a mensagem.", "warning");
     return;
   }
   const msg = {
     id: "chat_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
-    autorId: sessao.id, autor: sessao.nome, papel: operadorSessao ? "operador" : "monitor",
-    destino: operadorSessao ? "monitores" : "operadores", destinatarioNome, texto, timestamp: Date.now(),
+    autorId: obterIdentidadeChat(sessao, operadorSessao ? "operador" : "monitor"),
+    autorSessaoId: sessao.id, autor: sessao.nome, papel: operadorSessao ? "operador" : "monitor",
+    destino: operadorSessao ? "monitores" : "operadores", destinatarioId: contato.id,
+    destinatarioNome: contato.nome, texto, timestamp: Date.now(),
   };
   const destino = window.fbPush(window.fbRef(window.fbDB, "teleflow_sandbox/chat_temporario"));
   window.fbSet(destino, msg);
   chatMensagens.push(msg);
   chatMensagens = chatMensagens.slice(-80);
-  chatUltimaAtividadePorContato[destinatarioNome] = msg.timestamp;
+  chatUltimaAtividadePorContato[contato.id] = msg.timestamp;
   input.value = "";
   renderizarContatosChat();
   renderizarChat();
+  renderizarStatusDigitandoChat();
   setTimeout(() => window.fbRemove(destino), CHAT_RETENCAO_MS);
 };
 
@@ -1181,7 +1374,7 @@ function getMonitoresAtivosUnicos() {
   const porNome = new Map();
   ativos.forEach(m => {
     const atual = porNome.get(m.nome);
-    if (!atual) porNome.set(m.nome, { nome: m.nome, status: m.status || "Disponível", sessoes: 1 });
+    if (!atual) porNome.set(m.nome, { nome: m.nome, chatId: obterIdentidadeChat(m, "monitor"), status: m.status || "Disponível", sessoes: 1 });
     else {
       atual.sessoes++;
       if (m.status === "Disponível") atual.status = "Disponível";
@@ -1258,6 +1451,7 @@ setInterval(() => {
 window.addEventListener("beforeunload", () => {
   if (!window.fbDB) return;
   try {
+    if (chatDigitandoRef) window.fbRemove(chatDigitandoRef);
     if (monitorSessao) window.fbRemove(window.fbRef(window.fbDB, `teleflow_sandbox/monitores_online/${monitorSessao.id}`));
     if (operadorSessao) window.fbRemove(window.fbRef(window.fbDB, `teleflow_sandbox/operadores_online/${operadorSessao.id}`));
   } catch (e) {}
@@ -1284,10 +1478,10 @@ window.iniciarSessaoOperadorMock = function () {
     id: "op_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7),
     nome, pa: parseInt(pa, 10),
   };
-  chatInicioSessao = Date.now(); chatMensagens = []; chatNaoLidas = 0; chatMonitorSelecionado = ""; chatContatoSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; atualizarBadgeChat();
+  chatInicioSessao = Date.now(); chatMensagens = []; chatNaoLidas = 0; chatMonitorSelecionado = ""; chatContatoSelecionado = ""; chatContatoNomeSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; atualizarBadgeChat();
   sessionStorage.setItem("teleflow_op_session", JSON.stringify(operadorSessao));
 
-  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
+  solicitarPermissaoNotificacoes();
 
   document.getElementById("txt-op-nome").innerText = nome;
   document.getElementById("txt-op-pa").innerText   = `PA ${pa}`;
@@ -1301,11 +1495,12 @@ window.iniciarSessaoOperadorMock = function () {
 };
 
 window.limparSessaoESairMock = function () {
+  pararDigitandoChat();
   pararHeartbeat();
   if (operadorSessao) window.removerItem("operadores_online", operadorSessao.id);
   sessionStorage.removeItem("teleflow_op_session");
   operadorSessao = null;
-  chatMensagens = []; chatNaoLidas = 0; chatContatoSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; window.alternarChat(false); atualizarBadgeChat();
+  chatMensagens = []; chatNaoLidas = 0; chatContatoSelecionado = ""; chatContatoNomeSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; window.alternarChat(false); atualizarBadgeChat();
   document.getElementById("form-identificacao").style.display = "block";
   document.getElementById("area-operador").style.display      = "none";
   const nome = document.getElementById("op-nome"); if (nome) nome.value = "";
@@ -1861,7 +2056,7 @@ window.loginMonitorMock = function () {
     id: "M-" + nome.toLowerCase() + "-" + sessionId,
     sessionId, nome, status: "Disponível",
   };
-  chatInicioSessao = Date.now(); chatMensagens = []; chatNaoLidas = 0; chatMonitorSelecionado = ""; chatContatoSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; atualizarBadgeChat();
+  chatInicioSessao = Date.now(); chatMensagens = []; chatNaoLidas = 0; chatMonitorSelecionado = ""; chatContatoSelecionado = ""; chatContatoNomeSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; atualizarBadgeChat();
   sessionStorage.setItem("teleflow_mon_session", JSON.stringify(monitorSessao));
 
   aposFirebaseCarregar(() => {
@@ -1870,7 +2065,7 @@ window.loginMonitorMock = function () {
     });
   });
 
-  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
+  solicitarPermissaoNotificacoes();
 
   document.getElementById("txt-nome-monitor-logado").innerHTML =
     `<i class="fa-solid fa-user-shield"></i> Monitor conectado: <strong>${escapeHtml(nome)}</strong>`;
@@ -1884,6 +2079,7 @@ window.loginMonitorMock = function () {
 };
 
 window.deslogarMonitorMock = function () {
+  pararDigitandoChat();
   if (monitorSessao) {
     const idSair = monitorSessao.id;
     window.removerItem("monitores_online", idSair);
@@ -1891,7 +2087,7 @@ window.deslogarMonitorMock = function () {
   pararHeartbeat();
   sessionStorage.removeItem("teleflow_mon_session");
   monitorSessao = null;
-  chatMensagens = []; chatNaoLidas = 0; chatContatoSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; window.alternarChat(false); atualizarBadgeChat();
+  chatMensagens = []; chatNaoLidas = 0; chatContatoSelecionado = ""; chatContatoNomeSelecionado = ""; chatNaoLidasPorContato = {}; chatUltimaAtividadePorContato = {}; window.alternarChat(false); atualizarBadgeChat();
   window.irPara("tela-login");
 };
 
@@ -2017,7 +2213,7 @@ window.loginRHMock = function () {
   rhSessao = { nome, logadoEm: Date.now() };
   sessionStorage.setItem("teleflow_rh_session", JSON.stringify(rhSessao));
 
-  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
+  solicitarPermissaoNotificacoes();
 
   document.getElementById("rh-senha-login").value = "";
   document.getElementById("txt-nome-rh-logado").innerHTML =
@@ -2776,6 +2972,11 @@ window.addEventListener("DOMContentLoaded", () => {
   ligarEnter(document.getElementById("rh-senha-login"),     () => window.loginRHMock());
 
   document.getElementById("limpeza-periodo")?.addEventListener("change", atualizarPreviewLimpeza);
+
+  document.addEventListener("pointerdown", prepararAudioChat, { once: true });
+  document.addEventListener("keydown", prepararAudioChat, { once: true });
+  document.getElementById("chat-contact-search")?.addEventListener("input", renderizarContatosChat);
+  document.getElementById("chat-input")?.addEventListener("input", atualizarDigitandoChat);
 
   ["caso-descricao", "editar-caso-descricao"].forEach(id => {
     const ta = document.getElementById(id);

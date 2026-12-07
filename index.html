@@ -50,7 +50,13 @@
       </button>
     </header>
     <div class="chat-layout">
-      <aside id="chat-contacts" class="chat-contacts" aria-label="Contatos disponíveis"></aside>
+      <aside id="chat-contacts" class="chat-contacts" aria-label="Contatos disponíveis">
+        <label class="chat-search-wrap" for="chat-contact-search">
+          <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+          <input id="chat-contact-search" type="search" autocomplete="off" placeholder="Pesquisar nome ou PA..." aria-label="Pesquisar operadores por nome ou PA">
+        </label>
+        <div id="chat-contact-list" class="chat-contact-list"></div>
+      </aside>
       <section id="chat-conversation" class="chat-conversation" aria-label="Conversa">
         <div class="chat-conversation-topbar">
           <button type="button" id="chat-back-contacts" class="chat-back-contacts" onclick="voltarContatosChat()" aria-label="Voltar para contatos">
@@ -58,7 +64,7 @@
           </button>
           <div>
             <strong id="chat-contact-title">Selecione um contato</strong>
-            <span id="chat-contact-status">Equipe online</span>
+            <span id="chat-contact-status" aria-live="polite">Equipe online</span>
           </div>
         </div>
         <div id="chat-messages" class="chat-messages" aria-live="polite">
