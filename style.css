@@ -1272,3 +1272,55 @@ button:focus-visible { outline: 3px solid var(--primary-ring); outline-offset: 2
   .mural-monitor-column { flex-basis: min(292px, 84vw); width: min(292px, 84vw); max-height: 74vh; }
   .mural-monitor-cards { max-height: 58vh; }
 }
+
+/* Paleta clara do quadro da monitoria; os estilos escuros originais permanecem no tema dark. */
+[data-theme="light"] .mural-monitor-board {
+  background: var(--surface-alt);
+  scrollbar-color: var(--border-strong) var(--surface-alt);
+}
+[data-theme="light"] .mural-board-loading { color: var(--text-muted); }
+[data-theme="light"] .mural-monitor-column {
+  background: var(--surface);
+  border-color: var(--border);
+}
+[data-theme="light"] .mural-monitor-column-header h3 { color: var(--text); }
+[data-theme="light"] .mural-list-count { color: var(--text-muted); }
+[data-theme="light"] .mural-list-menu-button { color: var(--text-muted); }
+[data-theme="light"] .mural-list-menu-button:hover { background: var(--surface-hover); color: var(--text); }
+[data-theme="light"] .mural-list-menu {
+  background: var(--surface);
+  border-color: var(--border);
+  box-shadow: var(--shadow-md);
+}
+[data-theme="light"] .mural-list-menu button { color: var(--text); }
+[data-theme="light"] .mural-list-menu button:hover { background: var(--surface-hover); }
+[data-theme="light"] .mural-monitor-cards.drag-over {
+  background: var(--success-soft);
+  outline-color: var(--success);
+}
+[data-theme="light"] .notif-item.mural-monitor-card {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+}
+[data-theme="light"] .mural-monitor-card .mural-card-title { color: var(--text); }
+[data-theme="light"] .mural-monitor-card .notif-item-preview { color: var(--text-soft); }
+[data-theme="light"] .mural-drag-hint { color: var(--text-muted); }
+[data-theme="light"] .mural-card-buttons button,
+[data-theme="light"] .mural-card-move-select {
+  background: var(--surface-alt);
+  border-color: var(--border-strong);
+  color: var(--text-soft);
+}
+[data-theme="light"] .mural-add-card { color: var(--text-muted); }
+[data-theme="light"] .mural-add-card:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--border);
+}
+[data-theme="light"] .mural-add-list-tile {
+  background: var(--surface);
+  color: var(--text-soft);
+  border-color: var(--border-strong);
+}
+[data-theme="light"] .mural-add-list-tile:hover { background: var(--surface-hover); }
